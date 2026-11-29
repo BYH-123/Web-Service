@@ -1,4 +1,6 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+
+import './account-modal.css';
 
 type Member = { id: string; name: string };
 
@@ -17,6 +19,18 @@ export function Account({ onMember }: { onMember: (id: string | null) => void })
   const [mode, setMode] = useState<'closed' | 'login' | 'signup'>('closed');
   const [busy, setBusy] = useState(true);
   const [message, setMessage] = useState('');
+  const dialog = useRef<HTMLDialogElement>(null);
+  const open = !user && mode !== 'closed';
+  useEffect(() => {
+    const element = dialog.current;
+    if (!open || !element) return;
+    element.showModal();
+    return () => element.close();
+  }, [open]);
+  function dismiss() {
+    setMessage('');
+    setMode('closed');
+  }
   useEffect(() => {
     let active = true;
     authRequest('get-session').then(session => {
@@ -84,25 +98,30 @@ export function Account({ onMember }: { onMember: (id: string | null) => void })
 
   return <section aria-label="회원 계정" className="account">
     {user ? <><strong>{user.name}님</strong> <button disabled={busy} onClick={logout}>로그아웃</button></>
-      : mode === 'closed' ? <button disabled={busy} onClick={() => setMode('login')}>로그인</button>
-      : <>
-        <h2>{mode === 'signup' ? '회원가입' : '로그인'}</h2>
+      : <button disabled={busy} aria-haspopup="dialog" onClick={() => setMode('login')}>로그인</button>}
+    {open && <dialog ref={dialog} className="auth-modal" aria-labelledby="auth-title"
+      onCancel={event => { event.preventDefault(); if (!busy) dismiss(); }}>
+        <div className="auth-heading"><h2 id="auth-title">{mode === 'signup' ? '회원가입' : '로그인'}</h2>
+          <button type="button" aria-label="닫기" disabled={busy} onClick={dismiss}>×</button>
+        </div>
         <form key={mode} onSubmit={submit}>
-          {mode === 'signup' && <label>닉네임 <input name="name" required maxLength={60} autoComplete="nickname" /></label>}
-          <label>이메일 <input type="email" name="email" required autoComplete="email" /></label>
+          {mode === 'signup' && <label>닉네임 <input name="name" required maxLength={60} autoComplete="nickname" autoFocus /></label>}
+          <label>이메일 <input type="email" name="email" required autoComplete="email" autoFocus={mode === 'login'} /></label>
           <label>비밀번호 <input type="password" name="password" required minLength={mode === 'signup' ? 12 : undefined}
             maxLength={128} autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} /></label>
           {mode === 'signup' && <small>비밀번호는 12자 이상 입력해 주세요.</small>}
-          <button disabled={busy}>{mode === 'signup' ? '가입하기' : '로그인하기'}</button>
+          {message && <p role="status">{message}</p>}
+          <button className="auth-submit" disabled={busy}>{mode === 'signup' ? '가입하기' : '로그인'}</button>
         </form>
-        <div className="deal-controls">
-          <button disabled={busy} onClick={() => { setMessage(''); setMode(mode === 'signup' ? 'login' : 'signup'); }}>
-            {mode === 'signup' ? '기존 계정으로 로그인' : '이메일로 회원가입'}</button>
-          <button disabled={busy} onClick={() => social('google')}>구글로 로그인</button>
-          <button disabled={busy} onClick={() => social('naver')}>네이버로 로그인</button>
-          <button disabled={busy} onClick={() => setMode('closed')}>닫기</button>
-        </div>
-      </>}
-    {message && <p role="status">{message}</p>}
+        <div className="auth-divider">또는</div>
+        <button className="auth-provider google" disabled={busy} onClick={() => social('google')}>
+          <svg aria-hidden="true" viewBox="0 0 48 48"><path fill="#4285F4" d="M43.6 24.5c0-1.4-.1-2.8-.4-4.1H24v7.8h11a9.4 9.4 0 0 1-4.1 6.2v5.1h6.6c3.9-3.6 6.1-8.8 6.1-15z"/><path fill="#34A853" d="M24 44c5.5 0 10.1-1.8 13.5-4.9l-6.6-5.1c-1.8 1.2-4.1 2-6.9 2-5.3 0-9.8-3.6-11.4-8.4H5.8v5.3A20.4 20.4 0 0 0 24 44z"/><path fill="#FBBC05" d="M12.6 27.6a12 12 0 0 1 0-7.2v-5.3H5.8a20 20 0 0 0 0 17.8z"/><path fill="#EA4335" d="M24 12c3 0 5.6 1 7.6 3l5.7-5.7A19.3 19.3 0 0 0 24 4 20.4 20.4 0 0 0 5.8 15.1l6.8 5.3C14.2 15.6 18.7 12 24 12z"/></svg>
+          Google로 로그인</button>
+        <button className="auth-provider naver" disabled={busy} onClick={() => social('naver')}>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path fill="currentColor" d="M2 3h6.7l6.6 9.2V3H22v18h-6.7l-6.6-9.2V21H2z"/></svg>네이버로 로그인</button>
+        <button className="auth-switch" disabled={busy} onClick={() => { setMessage(''); setMode(mode === 'signup' ? 'login' : 'signup'); }}>
+          {mode === 'signup' ? '기존 계정으로 로그인' : '이메일로 회원가입'}</button>
+    </dialog>}
+    {!open && message && <p role="status">{message}</p>}
   </section>;
 }
