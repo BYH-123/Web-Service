@@ -106,7 +106,7 @@ export function mountAuth(app) {
     const result = await pool.query('select cards from game_auth.upcoming_preferences where user_id=$1', [res.locals.member]);
     res.json(result.rows[0]?.cards ?? {});
   });
-  app.put(preferences + '/:card', express.json({limit:'8kb'}), async (req, res) => {
+  app.put(preferences + '/:card', express.json({limit:'1mb'}), async (req, res) => {
     const key = req.params.card;
     if (!/^(?:(?:global|kr)-[123]|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/.test(key)) return res.sendStatus(400);
     const { title, date, link, reset } = req.body ?? {};
@@ -118,13 +118,19 @@ export function mountAuth(app) {
         typeof date !== 'string' || (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) ||
         (date && (!Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0,10) !== date)) ||
         typeof link !== 'string' || link.length > 2048 || (link && (!URL.canParse(link) || new URL(link).protocol !== 'https:'))) return res.sendStatus(400);
+    const { photo } = req.body;
+    if (photo != null && (typeof photo !== 'string' || photo.length > 1000000 ||
+        !/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+=*$/.test(photo))) return res.sendStatus(400);
     const card = {title:title.trim(),date,link};
+    if (photo !== undefined) card.photo = photo;
     const result = await pool.query(`insert into game_auth.upcoming_preferences as p(user_id,cards)
       values ($1,jsonb_build_object($2::text,$3::jsonb))
-      on conflict(user_id) do update set cards=p.cards || excluded.cards
-      where p.cards ? $2 or (select count(*) from jsonb_object_keys(p.cards)) < 5`, [res.locals.member,key,JSON.stringify(card)]);
+      on conflict(user_id) do update set cards=jsonb_set(p.cards, array[$2::text],
+        jsonb_strip_nulls(coalesce(p.cards->$2, '{}'::jsonb) || $3::jsonb))
+      where p.cards ? $2 or (select count(*) from jsonb_object_keys(p.cards)) < 5
+      returning cards->$2 as card`, [res.locals.member,key,JSON.stringify(card)]);
     if (!result.rowCount) return res.sendStatus(409);
-    res.json(card);
+    res.json(result.rows[0].card);
   });
   app.get(esportsPreferences, async (_req, res) => {
     const result = await pool.query('select settings from game_auth.esports_preferences where user_id=$1', [res.locals.member]);

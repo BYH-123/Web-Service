@@ -1,3 +1,4 @@
+import { prepareCardPhoto } from './cardPhoto';
 import { AdminAccess } from './AdminDashboard';
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -65,7 +66,7 @@ function ReleaseStatus({date, year, link}: {date: string | null; year?: number |
   return <>{formatted || (year ? year + '년 예정' : '출시일 미정')}</>;
 }
 
-type Choice = { title: string; date: string; link: string };
+type Choice = { photo?: string | null; title: string; date: string; link: string };
 
 function MyUpcomingGames() {
   const [cards, setCards] = useState<Record<string, Choice>>({});
@@ -73,6 +74,14 @@ function MyUpcomingGames() {
   const [editing, setEditing] = useState('');
   const [message, setMessage] = useState('');
   const [saving, setSaving] = useState(false);
+  const [photo, setPhoto] = useState<string | null | undefined>();
+  const [processing, setProcessing] = useState(false);
+  function edit(key: string) {
+    setPhoto(undefined);
+    setMessage('');
+    setEditing(key);
+  }
+  const preview = photo === undefined ? cards[editing]?.photo : photo;
   useEffect(() => {
     const controller = new AbortController();
     fetch('/api/me/upcoming-games', {signal: controller.signal}).then(async res => {
@@ -97,9 +106,10 @@ function MyUpcomingGames() {
         setMessage(`저장 실패 (HTTP ${res.status}). ${errors[res.status] ?? '서버 터미널에서 같은 시각의 오류를 확인해 주세요.'}`);
         return;
       }
+      const saved: Choice | null = choice ? await res.json() : null;
       setCards(previous => {
         const next = {...previous};
-        if (choice) next[key] = choice; else delete next[key];
+        if (saved) next[key] = saved; else delete next[key];
         return next;
       });
       setEditing('');
@@ -113,11 +123,12 @@ function MyUpcomingGames() {
     {ready && <>
       <p>{entries.length} / 5개 등록</p>
       <ul className="games">{entries.map(([key, game]) => <li className="game" key={key}>
+        {game.photo && <img className="cover" src={game.photo} alt="" />}
         <h3>{game.title}</h3>
         <p><ReleaseStatus date={game.date} link={game.link} /></p>
         {game.link && <a href={game.link} target="_blank" rel="noopener noreferrer">공식 링크</a>}
         <div className="deal-controls">
-          <button disabled={!!editing || saving} onClick={() => setEditing(key)}>수정</button>
+          <button disabled={!!editing || saving} onClick={() => edit(key)}>수정</button>
           <button disabled={!!editing || saving} onClick={() => save(key, null)}>삭제</button>
         </div>
       </li>)}</ul>
@@ -126,15 +137,32 @@ function MyUpcomingGames() {
         <form onSubmit={event => {
             event.preventDefault();
             const data = new FormData(event.currentTarget);
-            void save(editing,{title:String(data.get('title')).trim(),date:String(data.get('date')),link:String(data.get('link')).trim()});
+            if (processing || saving) return;
+            void save(editing,{photo,title:String(data.get('title')).trim(),date:String(data.get('date')),link:String(data.get('link')).trim()});
           }}>
             <label>게임 이름 <input name="title" required maxLength={120} defaultValue={cards[editing]?.title} autoFocus /></label>
             <label>출시일 (선택) <input name="date" type="date" defaultValue={cards[editing]?.date} /></label>
             <label>공식 링크 (선택) <input name="link" type="url" pattern="https://.+" placeholder="https://" defaultValue={cards[editing]?.link} /></label>
-            <button disabled={saving}>저장</button>
-            <button type="button" disabled={saving} onClick={() => setEditing('')}>취소</button>
+            <label>카드 사진 (선택 · 최대 10MB)
+              <input type="file" accept="image/jpeg,image/png,image/webp" disabled={processing || saving}
+                onChange={async event => {
+                  const file = event.currentTarget.files?.[0];
+                  event.currentTarget.value = '';
+                  if (!file) return;
+                  setProcessing(true);
+                  setMessage('');
+                  try { setPhoto(await prepareCardPhoto(file)); }
+                  catch { setMessage('사진을 읽을 수 없습니다. 10MB 이하의 JPG, PNG 또는 WebP 파일을 선택해 주세요.'); }
+                  finally { setProcessing(false); }
+                }} />
+            </label>
+            {processing && <span role="status">사진을 준비하고 있어요.</span>}
+            {preview && <><img src={preview} alt="카드 사진 미리보기" style={{maxWidth:'100%', maxHeight:160, objectFit:'contain'}} />
+              <button type="button" disabled={processing || saving} onClick={()=>setPhoto(null)}>사진 제거</button></>}
+            <button disabled={saving || processing}>저장</button>
+            <button type="button" disabled={saving || processing} onClick={() => setEditing('')}>취소</button>
           </form>
-      </div> : <button disabled={saving || entries.length >= 5} onClick={() => setEditing(crypto.randomUUID())}>게임 추가</button>}
+      </div> : <button disabled={saving || entries.length >= 5} onClick={() => edit(crypto.randomUUID())}>게임 추가</button>}
     </>}
   </section>;
 }
