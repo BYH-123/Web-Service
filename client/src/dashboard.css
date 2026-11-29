@@ -48,3 +48,8 @@ button[aria-pressed=true],.admin-tabs button[aria-pressed=true],.esports-game-pi
 .support-ticket button{margin:.3rem}
 .report-body{white-space:pre-wrap;overflow-wrap:anywhere}
 main:has(.support-panel) .mast nav{display:none}
+
+.dashboard > .esports,
+.dashboard > .industry-news {
+  grid-column: 1 / -1;
+}
