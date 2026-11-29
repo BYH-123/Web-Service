@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 
 type Article = {
+  image_url?: string | null;
   title: string;
   summary: string;
   category: string;
@@ -53,8 +54,9 @@ export function IndustryNews() {
   const activeCategory = categories.includes(category) ? category : '';
   return (
     <section className="industry-news" aria-labelledby="industry-news-heading">
-      <h2 id="industry-news-heading">게임 뉴스</h2>
+      <header className="news-heading"><h2 id="industry-news-heading">게임 뉴스</h2>
       {categories.length > 0 && <div className="region-tabs" aria-label="뉴스 분류">{['',...categories].map(key=><button key={key} aria-pressed={activeCategory===key} onClick={()=>setCategory(key)}>{key || '전체'}</button>)}</div>}
+      </header>
       {articles === null && !failed && <p role="status">뉴스를 불러오는 중입니다.</p>}
       {failed && (
         <div>
@@ -69,13 +71,17 @@ export function IndustryNews() {
       {articles && articles.length > 0 && (
         <ul className="industry-news-list">
           {articles.filter(article=>!activeCategory || article.category===activeCategory).map((article) => (
-            <li key={article.source_url} className="game">
+            <li key={article.source_url} className="news-row">
+              {article.image_url && <img key={article.image_url} src={article.image_url} alt="" loading="lazy"
+                referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; }} />}
+              <div className="news-copy">
               <p>{article.category} · {article.source_name} ·{' '}
                 <time dateTime={article.published_at}>{publishedDate.format(new Date(article.published_at))}</time>
               </p>
               <h3>{article.title}</h3>
               {article.summary && <p className="news-preview">{article.summary}</p>}
               <a href={article.source_url} target="_blank" rel="noopener noreferrer">원문 보기 ↗</a>
+              </div>
             </li>
           ))}
         </ul>

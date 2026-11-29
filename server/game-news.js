@@ -4,6 +4,14 @@ const feedUrl = 'https://feeds.feedburner.com/inven';
 const refreshInterval = 24 * 60 * 60 * 1000;
 const newsLimit = 10;
 
+function imageUrl(value, base) {
+  if (!value?.trim()) return null;
+  const url = URL.parse(value, base);
+  if (!url || !['https:', 'http:'].includes(url.protocol) || url.username || url.password) return null;
+  url.protocol = 'https:';
+  return url.href;
+}
+
 export function createGameNewsCache(fetchFeed = fetch, now = Date.now) {
   let articles = null;
   let nextRefreshAt = 0;
@@ -31,6 +39,7 @@ export function createGameNewsCache(fetchFeed = fetch, now = Date.now) {
 
       const sourceUrl = `https://www.inven.co.kr/webzine/news/?news=${articleId}`;
       uniqueArticles.set(sourceUrl, {
+        image_url: imageUrl(description('img[src]').first().attr('src'), sourceUrl),
         title,
         summary,
         category: '게임 뉴스',
@@ -44,7 +53,26 @@ export function createGameNewsCache(fetchFeed = fetch, now = Date.now) {
       .sort((a, b) => b.published_at.localeCompare(a.published_at))
       .slice(0, newsLimit);
     if (latest.length < newsLimit) throw new Error(`Inven RSS returned only ${latest.length} valid articles`);
-    articles = latest;
+    articles = await Promise.all(latest.map(async article => {
+      try {
+        const page = await fetchFeed(article.source_url, { signal: AbortSignal.timeout(4500) });
+        if (page.ok) {
+          const html = load(await page.text());
+          const candidates = [
+            html('meta[property="og:image"]').first().attr('content'),
+            html('meta[name="twitter:image"]').first().attr('content'),
+            html('#powerbbsContent img[src], article img[src]').first().attr('src'),
+          ];
+          for (const candidate of candidates) {
+            const image = imageUrl(candidate, page.url || article.source_url);
+            if (image) return { ...article, image_url: image };
+          }
+        }
+      } catch {
+        // Keep the RSS article when the publisher page is unavailable.
+      }
+      return article;
+    }));
   }
 
   async function getArticles() {
