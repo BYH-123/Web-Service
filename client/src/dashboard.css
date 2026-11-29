@@ -70,3 +70,7 @@ main:has(.support-panel) .mast nav{display:none}
   .news-row { flex-direction: column; align-items: stretch; gap: 10px; }
   .news-row img { width: 100%; max-width: none; }
 }
+
+.news-pagination { display: flex; align-items: center; gap: .75rem; }
+.news-pagination span { color: var(--muted); font-variant-numeric: tabular-nums; }
+.industry-news-list { max-height: min(32rem, 65dvh); overflow-y: auto; scrollbar-gutter: stable; }

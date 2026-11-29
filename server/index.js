@@ -134,7 +134,7 @@ app.get('/api/news', async (_request, response) => {
     .select('title,summary,category,source_name,source_url,published_at')
     .order('published_at', { ascending: false })
     .order('source_url')
-    .limit(10);
+    .limit(50);
 
   if (error) {
     console.error('Industry news query failed:', error.message);

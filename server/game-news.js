@@ -2,7 +2,7 @@ import { load } from 'cheerio';
 
 const feedUrl = 'https://feeds.feedburner.com/inven';
 const refreshInterval = 24 * 60 * 60 * 1000;
-const newsLimit = 10;
+const newsLimit = 50;
 
 function imageUrl(value, base) {
   if (!value?.trim()) return null;
@@ -49,10 +49,13 @@ export function createGameNewsCache(fetchFeed = fetch, now = Date.now) {
       });
     }
 
+    if (!uniqueArticles.size) throw new Error('Inven RSS returned no valid articles');
+    for (const previous of articles ?? []) {
+      if (!uniqueArticles.has(previous.source_url)) uniqueArticles.set(previous.source_url, previous);
+    }
     const latest = [...uniqueArticles.values()]
       .sort((a, b) => b.published_at.localeCompare(a.published_at))
       .slice(0, newsLimit);
-    if (latest.length < newsLimit) throw new Error(`Inven RSS returned only ${latest.length} valid articles`);
     articles = await Promise.all(latest.map(async article => {
       try {
         const page = await fetchFeed(article.source_url, { signal: AbortSignal.timeout(4500) });
