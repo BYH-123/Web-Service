@@ -36,7 +36,7 @@ const koreanDate = new Intl.DateTimeFormat('ko-KR', {
   timeZone: 'UTC',
 });
 
-function ReleaseStatus({date, year, link}: {date: string | null; year?: number | null; link?: string}) {
+function ReleaseStatus({date, year, link, personal}: {personal?: boolean; date: string | null; year?: number | null; link?: string}) {
   const id = /^https:\/\/store\.steampowered\.com\/app\/(\d+)(?:[/?#]|$)/i.exec(link ?? '')?.[1];
   const [info, setInfo] = useState<{id: string; released: boolean; date: string | null} | null>(null);
   const [today, setToday] = useState('');
@@ -62,6 +62,7 @@ function ReleaseStatus({date, year, link}: {date: string | null; year?: number |
   if (store?.released) return <>출시 완료{formatted && ' · ' + formatted}</>;
   if (store && date && current && current > date) return <>출시 연기 · {date} → {formatted}</>;
   if (store && date && !current) return <>출시 일정 재확인 중 · 기존 예정일 {date}</>;
+  if (!id && personal && current && today && current <= today) return <>출시 완료 · {formatted}</>;
   if (current && today && current <= today) return <>{formatted} · {store ? 'Steam 출시 대기 중' : '출시 여부 확인 중'}</>;
   return <>{formatted || (year ? year + '년 예정' : '출시일 미정')}</>;
 }
@@ -125,7 +126,7 @@ function MyUpcomingGames() {
       <ul className="games">{entries.map(([key, game]) => <li className="game" key={key}>
         {game.photo && <img className="cover" src={game.photo} alt="" />}
         <h3>{game.title}</h3>
-        <p><ReleaseStatus date={game.date} link={game.link} /></p>
+        <p><ReleaseStatus personal date={game.date} link={game.link} /></p>
         {game.link && <a href={game.link} target="_blank" rel="noopener noreferrer">공식 링크</a>}
         <div className="deal-controls">
           <button disabled={!!editing || saving} onClick={() => edit(key)}>수정</button>
@@ -178,7 +179,7 @@ function Recommendations({ games }: { games: Game[] }) {
         <GameCover imageUrl={game.image_url} url={game.source_url} />
         <h3>{game.title}</h3>
         {!game.releases.length && <p>출시일 미정</p>}
-        {game.releases.map(r => <p key={r.platform}>{r.platform} · {r.confirmed_released ? '출시 완료' : <ReleaseStatus date={r.release_date} year={r.release_year} link={!game.manual_releases && r.platform === 'Steam' ? game.source_url : undefined} />}</p>)}
+        {game.releases.map(r => <p key={r.platform}>{r.platform} · {r.confirmed_released ? '출시 완료' : <ReleaseStatus date={r.release_date} year={r.release_year}  />}</p>)}
         <a href={game.source_url} target="_blank" rel="noopener noreferrer">출처 보기</a>
       </li>)}</ul>
     </>;
@@ -203,7 +204,8 @@ function Home({member}:{member:string|null}) {
     }
 
     void loadGames();
-    return () => controller.abort();
+    const timer = window.setInterval(loadGames, 60 * 60 * 1000);
+    return () => { controller.abort(); window.clearInterval(timer); };
   }, [attempt]);
 
   return (

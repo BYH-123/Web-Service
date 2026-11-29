@@ -1,3 +1,4 @@
+import { createUpcomingCatalog } from './upcoming-catalog.js';
 import { getExtraStoreDeals } from './extra-store-deals.js';
 import { getMicrosoftDeals } from './microsoft-deals.js';
 import { addEsportsBroadcastFallback, createTodayMatches } from './esports-today.js';
@@ -6,7 +7,7 @@ import { mountAuth } from './auth.js';
 import express from 'express';
 import { getSteamDeals } from './steam-deals.js';
 import { createClient } from '@supabase/supabase-js';
-import { parseSteamReleaseDate, startSteamReleaseDateSync } from './sync-steam-release-dates.js';
+import { parseSteamReleaseDate } from './sync-steam-release-dates.js';
 
 const { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, PORT = 3000 } = process.env;
 
@@ -25,6 +26,7 @@ const todayMatches = createTodayMatches(process.env.PANDASCORE_API_TOKEN);
 
 // Cache store checks across cards and coalesce simultaneous requests.
 const steamStatus = new Map();
+const dailyCatalog = createUpcomingCatalog(supabase, applyEdits);
 app.get('/api/release-status/:id', async (req, res) => {
   const { id } = req.params;
   if (!/^[1-9]\d{0,9}$/.test(id)) return res.sendStatus(400);
@@ -49,17 +51,12 @@ app.get('/api/release-status/:id', async (req, res) => {
 
 app.get('/api/upcoming-games', async (_request, response) => {
   response.set('Cache-Control', 'no-store');
-  const { data, error } = await supabase
-    .from('upcoming_game_recommendations')
-    .select('audience,slot,category,slug,title,releases,source_url')
-    .order('audience')
-    .order('slot');
-
-  if (error) {
+  let data;
+  try { data = await dailyCatalog(); }
+  catch (error) {
     console.error('Upcoming games query failed:', error.message);
     return response.status(502).json({ error: '출시 예정 게임을 불러오지 못했습니다.' });
   }
-
   return response.json((await applyEdits('upcoming', data)).map((game) => ({
     ...game,
     platforms: game.releases.map((release) => release.platform),
@@ -176,11 +173,7 @@ app.get('/api/esports-events', async (request, response) => {
 app.listen(Number(PORT), () => {
   console.log(`API listening on http://localhost:${PORT}`);
   gameNews.start();
-  const { SUPABASE_RELEASE_SYNC_SECRET_KEY } = process.env;
-  if (SUPABASE_RELEASE_SYNC_SECRET_KEY) {
-    const releaseSyncClient = createClient(SUPABASE_URL, SUPABASE_RELEASE_SYNC_SECRET_KEY, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
-    startSteamReleaseDateSync(releaseSyncClient);
-  }
+  const refresh = () => dailyCatalog().catch(error => console.warn('Upcoming sync failed:', error.message));
+  void refresh();
+  setInterval(refresh, 60 * 60 * 1000).unref();
 });
