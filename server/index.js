@@ -64,10 +64,12 @@ app.get('/api/upcoming-games', async (_request, response) => {
   })));
 });
 
+const dealStores = ['steam', 'epic', 'microsoft'];
+
 app.get('/api/deals', async (request, response) => {
   response.set('Cache-Control', 'no-store');
   const { store } = request.query;
-  if (store !== undefined && !['steam', 'epic', 'microsoft', 'battle_net', 'ea'].includes(store)) {
+  if (store !== undefined && !dealStores.includes(store)) {
     return response.status(400).json({ error: '지원하지 않는 스토어입니다.' });
   }
 
@@ -79,7 +81,7 @@ app.get('/api/deals', async (request, response) => {
     .order('product_id', { ascending: true })
     .order('offer_type', { ascending: true });
 
-  const { data, error } = await (store ? query.eq('store', store) : query);
+  const { data, error } = await (store ? query.eq('store', store) : query.in('store', dealStores));
 
   if (error) {
     console.error('Deals query failed:', error.message);
@@ -92,8 +94,6 @@ app.get('/api/deals', async (request, response) => {
     steam: getSteamDeals,
     microsoft: getMicrosoftDeals,
     epic: () => getExtraStoreDeals('epic'),
-    ea: () => getExtraStoreDeals('ea'),
-    battle_net: () => getExtraStoreDeals('battle_net'),
   };
   const stores = store ? [store] : Object.keys(sources);
   const results = await Promise.allSettled(stores.map((key) => sources[key]()));

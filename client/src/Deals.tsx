@@ -5,15 +5,12 @@ const stores = {
   steam: 'Steam',
   epic: 'Epic Games Store',
   microsoft: 'Microsoft Store (Windows PC)',
-  battle_net: 'Battle.net',
-  ea: 'EA',
 };
 
 type Store = keyof typeof stores;
 const storeKeys = Object.keys(stores) as Store[];
 const storeLinks: Partial<Record<Store, string>> = {
   epic: 'https://store.epicgames.com/sales-and-specials/?lang=ko',
-  battle_net: 'https://kr.shop.battle.net/ko-kr',
 };
 type Deal = {
   image_url?:string | null;

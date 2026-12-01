@@ -52,10 +52,12 @@ export async function fetchMicrosoftCatalog(fetchStore = fetch) {
           originalPrice === null || salePrice === null || originalPrice <= salePrice ||
           deals.has(card.productId)) continue;
 
+      const cover = URL.parse(card.image?.uri ?? '');
       deals.set(card.productId, {
         store: 'microsoft',
         product_id: card.productId,
         title: card.title,
+        image_url: cover?.protocol === 'https:' ? cover.href : null,
         offer_type: salePrice === 0 ? 'giveaway' : 'discount',
         original_price: originalPrice,
         sale_price: salePrice,
