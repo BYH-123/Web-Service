@@ -109,7 +109,7 @@ export function mountAuth(app) {
     res.locals.member = session.user.id;
     next();
   };
-  const applyEdits = mountAdmin(app, pool, requireMember);
+  const applyEdits = mountAdmin(app, pool, requireMember, req => auth.api.getSession({ headers: fromNodeHeaders(req.headers) }));
   app.use([preferences, esportsPreferences], requireMember);
   app.get(preferences, async (_req, res) => {
     const result = await pool.query('select cards from game_auth.upcoming_preferences where user_id=$1', [res.locals.member]);

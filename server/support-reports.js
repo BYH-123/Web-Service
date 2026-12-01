@@ -1,6 +1,6 @@
 import express from 'express';
 
-export function mountReports(app, pool) {
+export function mountReports(app, pool, getSession) {
   // Retry requests keep their original receipt, including after a lost response.
   app.post('/api/reports', express.json({limit:'16kb'}), async (req,res) => {
     const {requestId,category,section,itemId,itemTitle,message} = req.body ?? {};
@@ -8,8 +8,9 @@ export function mountReports(app, pool) {
         !['image','issue','question'].includes(category) || !['general','upcoming','deals','esports','news'].includes(section) ||
         (itemId !== null && (typeof itemId !== 'string' || !/^[a-f0-9]{64}$/.test(itemId) || !['upcoming','deals'].includes(section))) ||
         typeof itemTitle !== 'string' || itemTitle.length>250 || typeof message !== 'string' || !message.trim() || message.length>2000) return res.sendStatus(400);
-    const result = await pool.query(`insert into game_auth.support_reports (request_id,category,section,item_id,item_title,message)
-      values ($1,$2,$3,$4,$5,$6) on conflict(request_id) do nothing`,[requestId,category,section,itemId,itemTitle.trim(),message.trim()]);
+    const session = await getSession(req);
+    const result = await pool.query(`insert into game_auth.support_reports (request_id,category,section,item_id,item_title,message,reporter_id)
+      values ($1,$2,$3,$4,$5,$6,$7) on conflict(request_id) do nothing`,[requestId,category,section,itemId,itemTitle.trim(),message.trim(),session?.user.id ?? null]);
     res.sendStatus(result.rowCount ? 201 : 200);
   });
   // /api/admin is protected by the existing session and administrator middleware.

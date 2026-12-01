@@ -1,3 +1,4 @@
+import { prepareCardPhoto } from './cardPhoto';
 import { useId, useState } from 'react';
 import type { FormEvent } from 'react';
 
@@ -27,7 +28,8 @@ export function AdminEdit({section,row,onSaved}:{onSaved:()=>void; section:keyof
   const id = useId();
   const [original,setOriginal] = useState<typeof row|null>(row);
   const [dates,setDates] = useState<Release[]>(()=>releases(row));
-  const [preview,setPreview] = useState('');
+  const [image,setImage] = useState(String(row.image_url ?? ''));
+  const preview = image.startsWith('https://') || image.startsWith('data:image/jpeg;') ? image : '';
   const [badPreview,setBadPreview] = useState('');
   const [busy,setBusy] = useState(false);
   const [message,setMessage] = useState('');
@@ -46,7 +48,7 @@ export function AdminEdit({section,row,onSaved}:{onSaved:()=>void; section:keyof
     const data = new FormData(e.currentTarget);
     const patch:Record<string,unknown> = {};
     for (const k of forms[section]) {
-      const v = String(data.get(k) ?? '').trim();
+      const v = k === 'image_url' ? image.trim() : String(data.get(k) ?? '').trim();
       if (v === display(k,original[k])) continue;
       const t = fieldType(k);
       patch[k] = t === 'number' ? (v ? Number(v) : null) : t === 'datetime-local' ? (v ? new Date(v+':00+09:00').toISOString() : null) : t === 'url' && !v ? null : v;
@@ -56,13 +58,20 @@ export function AdminEdit({section,row,onSaved}:{onSaved:()=>void; section:keyof
   }
   return original ? <form className="account" aria-labelledby={id} onSubmit={submit}>
     <fieldset disabled={busy}><legend id={id}>{String(original.title)} 공개 정보 수정</legend>
-    {forms[section].map(k => <label key={k}>{labels[k]} <input name={k} type={fieldType(k)} defaultValue={display(k,original[k])} min={fieldType(k)==='number'?0:undefined} max={k==='discount_percent'?100:undefined} required={['title','source_url','product_url','category','source_name','game','starts_at'].includes(k)}/></label>)}
+    {forms[section].filter(k=>k!=='image_url').map(k => <label key={k}>{labels[k]} <input name={k} type={fieldType(k)} defaultValue={display(k,original[k])} min={fieldType(k)==='number'?0:undefined} max={k==='discount_percent'?100:undefined} required={['title','source_url','product_url','category','source_name','game','starts_at'].includes(k)}/></label>)}
     {(section === 'deals' || section === 'upcoming') && <div>
-      <button type="button" onClick={e=>{
-        const url = String(new FormData(e.currentTarget.form!).get('image_url')??'').trim();
-        setBadPreview('');setPreview(url.startsWith('https://')?url:'');
-        setMessage(url.startsWith('https://')?'':'미리 볼 HTTPS 이미지 주소를 입력해 주세요.');
-      }}>이미지 미리보기</button>
+      <label>{labels.image_url}<input type="url" value={image.startsWith('data:') ? '' : image}
+        onChange={e=>{setImage(e.target.value);setBadPreview('');}} /></label>
+      <label>사진 파일 (JPG, PNG, WebP · 최대 10MB)<input type="file" accept="image/jpeg,image/png,image/webp" onChange={async e=>{
+        const file=e.currentTarget.files?.[0];
+        e.currentTarget.value='';
+        if (!file) return;
+        setBusy(true);setMessage('');
+        try { setImage(await prepareCardPhoto(file));setBadPreview(''); }
+        catch { setMessage('10MB 이하의 JPG, PNG 또는 WebP 사진을 선택해 주세요.'); }
+        finally { setBusy(false); }
+      }}/></label>
+      <button type="button" disabled={!image} onClick={()=>{setImage('');setBadPreview('');}}>비우기 · 기본 이미지 사용</button>
       {preview && (badPreview===preview ? <p role="status">이 주소에서 이미지를 불러오지 못했습니다.</p> :
         <img key={preview} className="cover" src={preview} alt="교체 이미지 미리보기" onError={()=>setBadPreview(preview)}/>)}
     </div>}
@@ -76,5 +85,5 @@ export function AdminEdit({section,row,onSaved}:{onSaved:()=>void; section:keyof
     <button>공개 정보 저장</button> <button type="button" onClick={()=>setOriginal(null)}>취소</button>
     {row.admin_edited === true && <button type="button" onClick={()=>{if(window.confirm('이 항목의 관리자 수정을 모두 지우고 수집한 정보로 복원할까요?')) void write(null);}}>수집 정보로 복원</button>}
     {message && <p role="alert">{message}</p>}</fieldset></form> :
-    <button type="button" onClick={()=>{setOriginal(row);setDates(releases(row));setMessage('');}}>관리자 수정</button>;
+    <button type="button" onClick={()=>{setOriginal(row);setImage(String(row.image_url ?? ''));setBadPreview('');setDates(releases(row));setMessage('');}}>관리자 수정</button>;
 }

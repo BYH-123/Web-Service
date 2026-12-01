@@ -3,8 +3,8 @@ import express from 'express';
 import { createHash } from 'node:crypto';
 
 const fields = {
-  upcoming: { image_url:'optionalUrl', title:'text', source_url:'url', releases:'releases' },
-  deals: { image_url:'optionalUrl', title:'text', product_url:'url', original_price:'price', sale_price:'price', discount_percent:'percent', price_note:'optional', ends_at:'optionalTime' },
+  upcoming: { image_url:'image', title:'text', source_url:'url', releases:'releases' },
+  deals: { image_url:'image', title:'text', product_url:'url', original_price:'price', sale_price:'price', discount_percent:'percent', price_note:'optional', ends_at:'optionalTime' },
   esports: { title:'text', game:'text', watch_url:'esportsUrl', event_url:'esportsUrl', starts_at:'time' },
   news: { title:'text', summary:'optional', category:'text', source_name:'text', source_url:'url' },
 };
@@ -22,6 +22,8 @@ function valid(type, v) {
     case 'text': return typeof v === 'string' && !!v.trim() && v.length <= 250;
     case 'optional': return typeof v === 'string' && v.length <= 3000;
     case 'esportsUrl': return v === null || valid('url', v) && !/(^|\.)chzzk\.naver\.com\.?$/i.test(new URL(v).hostname);
+    case 'image': return v === null || valid('url',v) || typeof v === 'string' && v.length <= 1000000 &&
+      /^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+=*$/.test(v);
     case 'optionalUrl': if (v === null) return true;
     case 'url': return typeof v === 'string' && v.length <= 2048 && URL.canParse(v) && new URL(v).protocol === 'https:';
     case 'price': return v === null || Number.isSafeInteger(v) && v >= 0;
@@ -34,19 +36,22 @@ function valid(type, v) {
     default: return false;
   }
 }
-export function mountAdmin(app, pool, requireMember) {
+export function mountAdmin(app, pool, requireMember, getSession) {
   const adminId = process.env.GAME_ADMIN_USER_ID?.trim();
   const isAdmin = res => !!adminId && res.locals.member === adminId;
   app.get('/api/me/admin', requireMember, (_req,res) => res.json({ admin:isAdmin(res) }));
   app.use('/api/admin', requireMember, (_req,res,next) => isAdmin(res) ? next() : res.sendStatus(403));
-  mountReports(app, pool);
+  mountReports(app, pool, getSession);
   app.get('/api/admin/members', async (req,res) => {
     const offset = Number(req.query.offset ?? 0);
     const search = req.query.q ?? '';
     if (!Number.isSafeInteger(offset) || offset < 0 || typeof search !== 'string' || search.length > 200) return res.sendStatus(400);
     const result = await pool.query(`select u.id,u.name,u.email,u."createdAt",
+      coalesce(m.login_count,0)::int as "loginCount",m.last_login_at as "lastLogin",
+      (select count(*)::int from game_auth.support_reports r where r.reporter_id=u.id and r.category<>'question') as "reportCount",
+      (select count(*)::int from game_auth.support_reports r where r.reporter_id=u.id and r.category='question') as "questionCount",
       array(select distinct a."providerId" from game_auth.account a where a."userId"=u.id order by 1) as providers
-      from game_auth."user" u where strpos(lower(u.name),lower($1))>0 or strpos(lower(u.email),lower($1))>0 or $1=''
+      from game_auth."user" u left join game_auth.member_usage m on m.user_id=u.id where strpos(lower(u.name),lower($1))>0 or strpos(lower(u.email),lower($1))>0 or $1=''
       order by u."createdAt" desc,u.id limit 31 offset $2`, [search.trim(),offset]);
     res.json({members:result.rows.slice(0,30).map(user => ({...user, admin:user.id===adminId})),more:result.rows.length>30});
   });
@@ -56,9 +61,14 @@ export function mountAdmin(app, pool, requireMember) {
     const result = await pool.query('update game_auth."user" set name=$1,"updatedAt"=now() where id=$2 returning id',[name.trim(),req.params.id]);
     res.sendStatus(result.rowCount ? 204 : 404);
   });
+  app.delete('/api/admin/members/:id', async (req,res) => {
+    if (req.params.id === adminId) return res.sendStatus(403);
+    const result = await pool.query('delete from game_auth."user" where id=$1',[req.params.id]);
+    res.sendStatus(result.rowCount ? 204 : 404);
+  });
   const path = '/api/admin/content/:section/:id';
   app.use(path, (req,res,next) => Object.hasOwn(fields,req.params.section) && /^[a-f0-9]{64}$/.test(req.params.id) ? next() : res.sendStatus(400));
-  app.put(path, express.json({limit:'24kb'}), async (req,res) => {
+  app.put(path, express.json({limit:'1mb'}), async (req,res) => {
     const {section,id} = req.params;
     const patch = req.body;
     if (!patch || typeof patch !== 'object' || Array.isArray(patch) || !Object.keys(patch).length ||
@@ -85,6 +95,7 @@ export function mountAdmin(app, pool, requireMember) {
     return rows.map((row,i) => {
       const patch = patches.get(ids[i]);
       const edited = {...row,...patch,admin_id:ids[i],admin_edited:!!patch};
+      if (patch?.image_url === null) edited.image_url = row.image_url;
       if (section === 'upcoming' && patch?.releases) edited.manual_releases = true;
       if (section === 'esports' && patch && 'watch_url' in patch) edited.streams = patch.watch_url ? [patch.watch_url] : [];
       return edited;

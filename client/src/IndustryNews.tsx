@@ -20,7 +20,6 @@ const publishedDate = new Intl.DateTimeFormat('ko-KR', {
 
 export function IndustryNews() {
   const [page, setPage] = useState(0);
-  const [category,setCategory] = useState('');
   const [articles, setArticles] = useState<Article[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -53,18 +52,15 @@ export function IndustryNews() {
     };
   }, [attempt]);
 
-  const categories = [...new Set(articles?.map(article=>article.category).filter(Boolean))];
-  const activeCategory = categories.includes(category) ? category : '';
-  const filtered = (articles ?? []).filter(article => !activeCategory || article.category === activeCategory);
+  const items = articles ?? [];
   const start = page * pageSize;
-  const visible = filtered.slice(start, start + pageSize);
-  const pageCount = Math.ceil(filtered.length / pageSize);
+  const visible = items.slice(start, start + pageSize);
+  const pageCount = Math.ceil(items.length / pageSize);
   return (
     <section className="industry-news" aria-labelledby="industry-news-heading">
       <header className="news-heading"><h2 id="industry-news-heading">게임 뉴스</h2>
-      {categories.length > 0 && <div className="region-tabs" aria-label="뉴스 분류">{['',...categories].map(key=><button key={key} aria-pressed={activeCategory===key} onClick={()=>{setCategory(key); setPage(0);}}>{key || '전체'}</button>)}</div>}
-      {filtered.length > 0 && <div className="news-pagination">
-        <span role="status">{start + 1}–{start + visible.length} / {filtered.length}개</span>
+      {items.length > 0 && <div className="news-pagination">
+        <span role="status">{start + 1}–{start + visible.length} / {items.length}개</span>
         <button type="button" disabled={pageCount < 2} onClick={() => setPage(current => (current + 1) % pageCount)}>↻ 새로고침</button>
       </div>}
       </header>
@@ -80,7 +76,7 @@ export function IndustryNews() {
       )}
       {articles?.length === 0 && <p>표시할 뉴스가 없습니다.</p>}
       {articles && articles.length > 0 && (
-        <ul key={activeCategory + page} className="industry-news-list" aria-label="게임 뉴스 목록" tabIndex={0}>
+        <ul key={page} className="industry-news-list" aria-label="게임 뉴스 목록" tabIndex={0}>
           {visible.map((article) => (
             <li key={article.source_url} className="news-row">
               {article.image_url && <img key={article.image_url} src={article.image_url} alt="" loading="lazy"

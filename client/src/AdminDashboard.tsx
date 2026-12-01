@@ -6,7 +6,7 @@ import { AdminEdit } from './AdminEdit';
 const sections = {members:'회원 관리',upcoming:'출시 예정 게임',deals:'할인·프로모션',esports:'e스포츠 대회 중계',news:'게임 뉴스'};
 type Section = keyof typeof sections;
 type Row = Record<string,unknown>;
-type Member = {id:string;name:string;email:string;createdAt:string;admin:boolean;providers:string[]};
+type Member = {id:string;name:string;email:string;createdAt:string;admin:boolean;loginCount:number;lastLogin:string|null;reportCount:number;questionCount:number;providers:string[]};
 const providerNames:Record<string,string> = {credential:'이메일',google:'구글',naver:'네이버'};
 
 async function get(url:string, signal:AbortSignal) {
@@ -21,6 +21,8 @@ function MemberRow({user,refresh}:{user:Member;refresh:()=>void}) {
   const [error,setError] = useState('');
   return <li><div><strong>{user.name}</strong> · {user.admin?'관리자':'회원'}<br/>{user.email}
     <small>{user.providers.map(p=>providerNames[p]??p).join(', ')} · 가입 {new Date(user.createdAt).toLocaleDateString('ko-KR',{timeZone:'Asia/Seoul'})}</small></div>
+    <p>로그인 {user.loginCount}회 · 신고 {user.reportCount}건 · 문의 {user.questionCount}건</p>
+    <p>최근 로그인 {user.lastLogin ? new Date(user.lastLogin).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'}) : '기록 없음'}</p>
     {edit ? <form onSubmit={async e=>{
       e.preventDefault();
       const name = new FormData(e.currentTarget).get('name');
@@ -33,7 +35,18 @@ function MemberRow({user,refresh}:{user:Member;refresh:()=>void}) {
       finally {setBusy(false);}
     }}><label>닉네임 <input name="name" required maxLength={60} defaultValue={user.name} autoFocus /></label>
     <button disabled={busy}>저장</button><button type="button" disabled={busy} onClick={()=>setEdit(false)}>취소</button>
-    {error && <span role="alert">{error}</span>}</form> : <button onClick={()=>setEdit(true)}>닉네임 수정</button>}</li>;
+    </form> : <button onClick={()=>setEdit(true)}>닉네임 수정</button>}
+    {!user.admin && <button type="button" disabled={busy} onClick={async ()=>{
+      if (!window.confirm(user.name+' ('+user.email+') 계정과 개인 설정을 영구 삭제할까요?')) return;
+      setBusy(true); setError('');
+      try {
+        const response = await fetch('/api/admin/members/'+encodeURIComponent(user.id),{method:'DELETE'});
+        if (!response.ok) throw Error();
+        refresh();
+      } catch { setError('계정을 삭제하지 못했습니다.'); }
+      finally { setBusy(false); }
+    }}>회원 계정 삭제</button>}
+    {error && <span role="alert">{error}</span>}</li>;
 }
 
 function Manager({section,targetId}:{section:Section;targetId:string}) {
