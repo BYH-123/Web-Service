@@ -133,10 +133,11 @@ function SourceLink({ source }: { source: BroadcastSource }) {
 
 function Broadcast({ title, sources, eventUrl }: { title: string; sources: BroadcastSource[]; eventUrl?: string | null }) {
   const [failed, setFailed] = useState<string[]>([]);
+  const [retry, setRetry] = useState(0);
   const frame = useRef<HTMLIFrameElement>(null);
   const playerId = useId();
   const playable = sources.filter(item => item.embed && !failed.includes(item.url));
-  const current = playable[0];
+  const current = playable[0] ?? [...sources].reverse().find(item => item.embed);
   const source = current?.url;
   const embed = current?.embed;
   useEffect(() => {
@@ -212,12 +213,13 @@ function Broadcast({ title, sources, eventUrl }: { title: string; sources: Broad
     }
     window.addEventListener('message',receive);
     const timer = setInterval(() => { if (!ready) send({ event: 'listening' }); },500);
-    const timeout = setTimeout(() => { if (!ready) setFailed(previous => [...previous,source]); },15_000);
-    return () => { clearInterval(timer); clearTimeout(timeout); window.removeEventListener('message',receive); };
-  },[source,embed,playerId]);
+
+    return () => { clearInterval(timer); window.removeEventListener('message',receive); };
+  },[source,embed,playerId,retry]);
   return <>
-    {embed && <iframe ref={frame} id={playerId} key={embed} className="esports-player" src={embed} title={title} allow={current.platform === 'YouTube' ? 'autoplay; fullscreen' : 'fullscreen'} allowFullScreen />}
-    {playable.length > 1 && <button onClick={() => setFailed(previous => [...previous,current.url])}>다른 중계로 전환</button>}
+    {embed && <iframe ref={frame} id={playerId} key={embed + retry} className="esports-player" src={embed} title={title} allow={current?.platform === 'YouTube' ? 'autoplay; fullscreen' : 'fullscreen'} allowFullScreen />}
+    {current && !playable.length && <button onClick={() => { setFailed([]); setRetry(value => value + 1); }}>중계 다시 재생</button>}
+    {current && playable.length > 1 && <button onClick={() => setFailed(previous => [...previous,current.url])}>다른 중계로 전환</button>}
     {!embed && <p>{sources.length ? '아래 링크에서 중계를 시청할 수 있어요.' : '경기 데이터에 중계 주소가 아직 제공되지 않았어요.'}</p>}
     {sources.map(item => <SourceLink key={item.url} source={item} />)}
     {!sources.length && eventUrl && <a href={eventUrl} target="_blank" rel="noopener noreferrer">공식 일정 보기 ↗</a>}
@@ -302,7 +304,7 @@ export function EsportsEvents({ member }: { member: string | null }) {
         const result: Schedule = await response.json();
         if (!controller.signal.aborted) setSchedule(result);
       } catch {
-        if (!controller.signal.aborted) setSchedule({ matches: [], scheduleAvailable: false, liveAvailable: false });
+        if (!controller.signal.aborted) setSchedule(previous => ({ matches: previous?.matches ?? [], scheduleAvailable: false, liveAvailable: false }));
       } finally {
         if (!controller.signal.aborted) {
           const now = Date.now();
@@ -461,7 +463,7 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
   }
   const today = listedMatches.filter(isToday);
   const tournaments = selectedGame && !custom ? featured.filter(event => event.game === selectedGame) : [];
-  const events = [...tournaments, ...listedMatches.filter(match => match.live || isToday(match))];
+  const events = [...tournaments, ...listedMatches.filter(match => match.live || match.broadcast_available || isToday(match))];
   const featuredWithStream = tournaments.find(event => featuredMatch(event, matches, now));
   const card = selectedGame && !custom ? events.find(event => event.slug === selectedMatch)
     ?? (featuredWithStream || events.find(event => event.live && eventSources(event).some(source => source.embed))

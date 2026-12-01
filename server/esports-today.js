@@ -38,7 +38,23 @@ function pgcSchedule(time) {
     slug: 'pgc-2026-' + date, game: '배틀그라운드', title: 'PGC 2026 ' + stage,
     starts_at: new Date(start).toISOString(), league: 'PUBG Global Championship 2026',
     kind: 'match', broadcast_group: 'pgc-2026', event_url: pgcUrl, watch_url: pubgLive,
+    streams: day === 1 ? [pubgLive, 'https://www.youtube.com/watch?v=MEaQNVsaWeg'] : [pubgLive],
     broadcast_available: time >= start - 5 * 60_000,
+  }];
+}
+
+const redBullGroup = 'red-bull-league-of-its-own-2026';
+const redBullChannel = 'https://www.youtube.com/channel/UC8VddvuHJzIj__Ud0rY2_ww/live';
+const redBullStart = Date.parse('2026-12-05T14:00:00Z');
+const redBullEnd = Date.parse('2026-12-06T04:00:00+09:00');
+
+function redBullSchedule(time) {
+  if (time < koreaDayStart(redBullStart) || time >= redBullEnd) return [];
+  return [{
+    slug: redBullGroup + '-broadcast', game: '리그 오브 레전드', title: 'Red Bull League of Its Own 2026',
+    starts_at: new Date(redBullStart).toISOString(), kind: 'match', broadcast_group: redBullGroup,
+    event_url: 'https://www.redbull.com/gb-en/events/red-bull-league-of-its-own',
+    watch_url: redBullChannel, broadcast_available: time >= redBullStart - 5 * 60_000,
   }];
 }
 
@@ -51,6 +67,12 @@ const pglChannels = [
 ];
 
 export function addEsportsBroadcastFallback(event) {
+  if (event.slug === redBullGroup || (event.game === '리그 오브 레전드' &&
+      Math.abs(Date.parse(event.starts_at) - redBullStart) < dayMs &&
+      /league of (?:its|their) own/i.test([event.title, event.league, event.series].join(' ')))) {
+    return { ...event, broadcast_group: redBullGroup,
+      streams: [...new Set([...(event.streams ?? []), event.watch_url, redBullChannel].filter(Boolean))] };
+  }
   if (event.slug === 'pgc-2026') {
     return { ...event, broadcast_group: event.slug,
       watch_url: !event.watch_url || event.watch_url === pgcUrl ? pubgLive : event.watch_url };
@@ -164,7 +186,7 @@ export function createTodayMatches(token, fetchMatches = fetch, now = Date.now) 
   }
 
   async function getSnapshot() {
-    const official = pgcSchedule(now());
+    const official = [...pgcSchedule(now()), ...redBullSchedule(now())];
     if (!token) return { matches: official, scheduleAvailable: false, liveAvailable: false };
     const day = koreaDayStart(now());
     const [scheduled, running] = await Promise.all([
@@ -173,7 +195,7 @@ export function createTodayMatches(token, fetchMatches = fetch, now = Date.now) 
     ]);
     const matches = new Map(scheduled.data.map(match => [match.slug, {
       ...match,
-      live: match.status === 'running' && !running.ok,
+      live: match.status === 'running',
     }]));
     for (const match of running.data) {
       const previous = matches.get(match.slug);
@@ -181,11 +203,16 @@ export function createTodayMatches(token, fetchMatches = fetch, now = Date.now) 
       matches.set(match.slug, { ...match, streams, watch_url: streams[0] ?? null });
     }
     for (const session of official) {
+      if (session.broadcast_group === redBullGroup) {
+        const detailed = [...matches.values()].some(match => addEsportsBroadcastFallback(match).broadcast_group === redBullGroup);
+        if (!detailed) matches.set(session.slug, session);
+        continue;
+      }
       const existing = [...matches.values()].find(match => match.game === session.game &&
         match.starts_at === session.starts_at &&
         /PUBG Global Championship|\bPGC\b/i.test([match.title, match.league, match.series].join(' ')));
       if (existing) {
-        existing.streams = [...new Set([...existing.streams, pubgLive])];
+        existing.streams = [...new Set([...existing.streams, ...session.streams])];
         existing.broadcast_group = session.broadcast_group;
         existing.broadcast_available = existing.status !== 'finished' && session.broadcast_available;
       } else matches.set(session.slug, session);
