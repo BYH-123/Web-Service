@@ -220,7 +220,7 @@ function Broadcast({ title, sources, eventUrl }: { title: string; sources: Broad
   </>;
 }
 
-type CustomGame = { name: string; url: string };
+type CustomGame = { name: string; url: string; starts_at?: string };
 type Settings = {
   games?: string[];
   selectedGames?: string[];
@@ -432,7 +432,12 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
       setAddError('이미 관심 종목에 있는 게임입니다.');
       return;
     }
-    const newGame = { name, url: source.url };
+    const startsAt = new Date(String(fields.get('startsAt')) + '+09:00');
+    if (!Number.isFinite(startsAt.getTime())) {
+      setAddError('경기 시작 일시를 확인해 주세요.');
+      return;
+    }
+    const newGame = { name, url: source.url, starts_at: startsAt.toISOString(), selectIfRoom: true };
     setSaving(true);
     try {
       const response = await fetch('/api/me/esports/games', {
@@ -443,8 +448,16 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
         return;
       }
       if (!response.ok) throw new Error();
-      const next: Record<string, CustomGame> = await response.json();
-      setSettings(previous => ({ ...previous, customGames: next }));
+      const next: Settings = await response.json();
+      setSettings(next);
+      const id = 'custom:' + key;
+      if (next.selectedGames?.includes(id)) {
+        chooseGame(id);
+        setDraft(null);
+      } else {
+        setSelectionError('등록했습니다. 이 종목을 보려면 기존 관심 종목 하나를 해제하고 선택해 주세요.');
+      }
+      refresh();
       setAdding(false);
     } catch {
       setAddError('관심 종목을 저장하지 못했습니다. 다시 시도해 주세요.');
@@ -455,8 +468,23 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
 
   const custom = selectedGame.startsWith('custom:') ? customGames[selectedGame.slice(7)] : undefined;
   const dayStart = Math.floor((now + koreaOffsetMs) / dayMs) * dayMs - koreaOffsetMs;
-  const listedMatches = custom ? [] : matches.filter(match =>
-    gameOptions.includes(match.game) && (!selectedGame || match.game === selectedGame));
+  const listedMatches: EsportsEvent[] = [];
+  for (const id of gameOptions) {
+    if (selectedGame && id !== selectedGame) continue;
+    const registered = id.startsWith('custom:') ? customGames[id.slice(7)] : undefined;
+    const matching = matches.filter(match => registered
+      ? gameKey(match.game) === gameKey(registered.name)
+      : match.game === id);
+    listedMatches.push(...matching.map(match => registered
+      ? { ...match, watch_url: match.watch_url ?? registered.url } : match));
+    if (registered?.starts_at && !matching.some(match => Date.parse(match.starts_at) === Date.parse(registered.starts_at!))) {
+      listedMatches.push({ slug: id, title: registered.name, game: registered.name, kind: 'match',
+        starts_at: registered.starts_at, watch_url: registered.url, event_url: null,
+        broadcast_available: now >= Date.parse(registered.starts_at) - broadcastLeadMs &&
+          Date.parse(registered.starts_at) >= dayStart });
+    }
+  }
+  listedMatches.sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at));
   function isToday(match: EsportsEvent) {
     const start = Date.parse(match.starts_at);
     return start >= dayStart && start < dayStart + dayMs;
@@ -465,7 +493,7 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
   const tournaments = selectedGame && !custom ? featured.filter(event => event.game === selectedGame) : [];
   const events = [...tournaments, ...listedMatches.filter(match => match.live || match.broadcast_available || isToday(match))];
   const featuredWithStream = tournaments.find(event => featuredMatch(event, matches, now));
-  const card = selectedGame && !custom ? events.find(event => event.slug === selectedMatch)
+  const card = selectedGame ? events.find(event => event.slug === selectedMatch)
     ?? (featuredWithStream || events.find(event => event.live && eventSources(event).some(source => source.embed))
       || events.find(event => event.live && eventSources(event).length)
       || events.find(event => event.live) || events.find(event => canOpenBroadcast(event, now))
@@ -520,6 +548,8 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
       {member && adding && (
         <form className="esports-settings" aria-label="관심 종목 추가" onSubmit={addGame}>
           <label>게임 이름 <input name="gameName" required maxLength={80} disabled={saving} /></label>
+          <label>경기 시작 일시 (한국 시간) <input name="startsAt" type="datetime-local" required disabled={saving}
+            defaultValue={new Date(Date.now() + koreaOffsetMs).toISOString().slice(0, 16)} /></label>
           <label>방송 주소 <input name="gameUrl" type="url" required maxLength={500} disabled={saving}
             placeholder="https://…" aria-describedby="esports-url-help" /></label>
           <p id="esports-url-help">YouTube 주소를 입력하세요.</p>
@@ -540,15 +570,17 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
         </div>
       )}
       {card && <EventCard key={card.slug} card={card} matches={matches} now={now} fallback={fallback} />}
-      {custom && <div className="game esports-event-card">
+      {custom && !card && <div className="game esports-event-card">
         <h3>{custom.name}</h3>
-        {customSource && <Broadcast key={selectedGame} title={custom.name + ' 중계'} sources={[customSource]} />}
+        {custom.starts_at && <p>등록한 경기 시작 {dateTime.format(new Date(custom.starts_at))} (KST)</p>}
+        {customSource && (custom.starts_at ? <SourceLink source={customSource} /> :
+          <Broadcast key={selectedGame} title={custom.name + ' 중계'} sources={[customSource]} />)}
       </div>}
       {!card && !custom && fallback && <div className="game esports-event-card">
         <h3>{selectedGame}</h3>
         <SourceLink source={fallback} directory />
       </div>}
-      {!custom && (!member || savedGames.length > 0) && <section className="esports-schedule" aria-labelledby="esports-schedule-heading">
+      {(!member || savedGames.length > 0) && <section className="esports-schedule" aria-labelledby="esports-schedule-heading">
         <div className="esports-schedule-header">
           <h3 id="esports-schedule-heading">오늘의 경기 일정 <span>(한국 시간)</span></h3>
           <div className="esports-schedule-actions">
@@ -559,13 +591,13 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
         {!schedule && <p role="status">경기 일정을 확인하고 있습니다.</p>}
         {schedule && !schedule.scheduleAvailable && !(selectedGame && today.length) && <p role="status">{today.length ? '일부 종목의 일정을 확인하지 못했습니다.' : '오늘 경기 일정을 확인하지 못했습니다.'}</p>}
         {schedule?.scheduleAvailable && !schedule.liveAvailable && <p role="status">실시간 진행 상태를 확인하지 못했습니다.</p>}
-        {schedule?.scheduleAvailable && !today.length && <p>{selectedGame ? `오늘 ${selectedGame} 경기 일정이 없습니다.` : '오늘 경기 일정이 없습니다.'}</p>}
+        {schedule?.scheduleAvailable && !today.length && <p>{selectedGame ? `오늘 ${options.get(selectedGame)} 경기 일정이 없습니다.` : '오늘 경기 일정이 없습니다.'}</p>}
         {!!today.length && (
           <ul className="esports-schedule-list" role="list" tabIndex={0} aria-labelledby="esports-schedule-heading">
             {today.map(match => (
                 <li key={match.slug}>
                   <button className="esports-schedule-row" type="button"
-                    aria-pressed={card?.slug === match.slug} onClick={() => { setSelectedGame(match.game); setSelectedMatch(match.slug); }}>
+                    aria-pressed={card?.slug === match.slug} onClick={() => { setSelectedGame(gameOptions.find(id => gameKey(options.get(id) ?? id) === gameKey(match.game)) ?? match.game); setSelectedMatch(match.slug); }}>
                     <time dateTime={match.starts_at}>{matchTime.format(new Date(match.starts_at))}</time>
                     <span className="esports-schedule-match">
                       <strong>{match.title}</strong>

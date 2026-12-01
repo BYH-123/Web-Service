@@ -173,6 +173,7 @@ app.get('/api/esports-events', async (request, response) => {
 app.listen(Number(PORT), () => {
   console.log(`API listening on http://localhost:${PORT}`);
   gameNews.start();
+  todayMatches.startDailySchedule();
   const refresh = () => dailyCatalog().catch(error => console.warn('Upcoming sync failed:', error.message));
   void refresh();
   setInterval(refresh, 60 * 60 * 1000).unref();

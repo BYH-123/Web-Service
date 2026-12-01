@@ -155,7 +155,7 @@ export function createTodayMatches(token, fetchMatches = fetch, now = Date.now, 
 
       // A successful response can supply live status even when the running endpoint is delayed.
       for (const match of rows) {
-        const game = gameNames.get(match.videogame?.slug) ?? (match.videogame?.id === 3 ? 'CS2' : undefined);
+        const game = gameNames.get(match.videogame?.slug) ?? (match.videogame?.id === 3 ? 'CS2' : match.videogame?.name);
         const startsAt = Date.parse(match.scheduled_at ?? match.begin_at);
         if (!game || !Number.isInteger(match.id) || !match.name || !Number.isFinite(startsAt) ||
             (!running && (startsAt < start || startsAt >= end)) || ['canceled', 'postponed'].includes(match.status)) continue;
@@ -222,12 +222,12 @@ export function createTodayMatches(token, fetchMatches = fetch, now = Date.now, 
     if (!token) return { matches: official, scheduleAvailable: false, liveAvailable: false };
     const day = koreaDayStart(now());
     const [scheduled, running] = await Promise.all([
-      cached(schedule, day, 5 * 60_000, false),
+      cached(schedule, day, dayMs, false),
       cached(live, day, 30_000, true),
     ]);
     const matches = new Map(scheduled.data.map(match => [match.slug, {
       ...match,
-      live: match.status === 'running',
+      live: match.status === 'running' && !running.ok,
     }]));
     for (const match of running.data) {
       const previous = matches.get(match.slug);
@@ -257,5 +257,17 @@ export function createTodayMatches(token, fetchMatches = fetch, now = Date.now, 
     };
   }
 
-  return { getSnapshot };
+  function startDailySchedule() {
+    if (!token) return;
+    async function refresh() {
+      const day = koreaDayStart(now());
+      const result = await cached(schedule, day, dayMs, false);
+      const midnight = day + dayMs;
+      const next = result.ok ? midnight : Math.min(midnight, Math.max(now() + 60_000, schedule.until));
+      setTimeout(refresh, Math.max(1, next - now())).unref();
+    }
+    void refresh();
+  }
+
+  return { getSnapshot, startDailySchedule };
 }

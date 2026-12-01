@@ -181,18 +181,27 @@ export function mountAuth(app) {
         !parsed || parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port ||
         !(broadcastUrl.test(parsed.href) || (parsed.hostname === 'www.youtube.com' &&
           !parsed.search && !parsed.hash && youtubeChannelPath.test(parsed.pathname)))) return res.sendStatus(400);
-    const game = { name: name.trim(), url: parsed.href };
+    const startsAt = req.body.starts_at;
+    if (startsAt !== undefined && (typeof startsAt !== 'string' || !Number.isFinite(Date.parse(startsAt)) ||
+        new Date(startsAt).toISOString() !== startsAt)) return res.sendStatus(400);
+    const game = { name: name.trim(), url: parsed.href, starts_at: startsAt ?? new Date().toISOString() };
     const key = game.name.normalize('NFKC').toLowerCase();
     const result = await pool.query(`insert into game_auth.esports_preferences as p (user_id, settings)
-      values ($1, jsonb_build_object('customGames', jsonb_build_object($2::text, $3::jsonb)))
+      values ($1, jsonb_build_object('customGames', jsonb_build_object($2::text, $3::jsonb),
+        'selectedGames', case when $4 then jsonb_build_array('custom:' || $2) else '[]'::jsonb end))
       on conflict (user_id) do update set settings = jsonb_set(p.settings, '{customGames}',
-        coalesce(p.settings->'customGames', '{}'::jsonb) || (excluded.settings->'customGames'))
+        coalesce(p.settings->'customGames', '{}'::jsonb) || (excluded.settings->'customGames')) ||
+        case when $4 and jsonb_array_length(coalesce(p.settings->'selectedGames', p.settings->'games', '[]')) < 3
+          and not (coalesce(p.settings->'selectedGames', p.settings->'games', '[]') ? ('custom:' || $2))
+          then jsonb_build_object('selectedGames', coalesce(p.settings->'selectedGames', p.settings->'games', '[]') || jsonb_build_array('custom:' || $2))
+          else '{}'::jsonb end
       where not coalesce(p.settings->'customGames', '{}'::jsonb) ? $2
          or lower(p.settings->'customGames'->$2->>'url') like 'https://chzzk.naver.com/%'
-      returning settings->'customGames' as games`,
-    [res.locals.member, key, JSON.stringify(game)]);
+      returning settings`,
+    [res.locals.member, key, JSON.stringify(game), req.body.selectIfRoom === true]);
     if (!result.rowCount) return res.sendStatus(409);
-    res.json(visiblePreferences({ customGames: result.rows[0].games }).customGames);
+    const settings = visiblePreferences(result.rows[0].settings);
+    res.json(req.body.selectIfRoom === true ? settings : settings.customGames);
   });
   app.all('/api/auth/*splat', toNodeHandler(async (request) => {
     const response = await auth.handler(request);
