@@ -83,7 +83,9 @@ function broadcastSource(watchUrl: string | null): BroadcastSource | null {
   const path = url.pathname.replace(/\/$/, '');
   if (['www.youtube.com', 'youtube.com', 'm.youtube.com'].includes(url.hostname) &&
       /^\/(?:@(?:[\w.-]|%[\da-f]{2})+|(?:channel|c|user)\/[\w.-]+)(?:\/(?:live|streams))?$/i.test(path)) {
-    return { platform: 'YouTube', url: `https://www.youtube.com${path}` };
+    const channel = path.match(/^\/channel\/(UC[\w-]{22})\/live$/)?.[1];
+    return { platform: 'YouTube', url: `https://www.youtube.com${path}`,
+      embed: channel ? `https://www.youtube-nocookie.com/embed/live_stream?channel=${channel}&autoplay=1&mute=1&enablejsapi=1&origin=${encodeURIComponent(location.origin)}` : undefined };
   }
   if (url.hostname === 'chzzk.naver.com') {
     const clipId = url.pathname.match(/^\/(?:clips|embed\/clip)\/([\w-]+)\/?$/)?.[1];
@@ -233,8 +235,10 @@ type Settings = {
 type Schedule = { matches: EsportsEvent[]; scheduleAvailable: boolean; liveAvailable: boolean };
 
 const games = ['CS2', '리그 오브 레전드', '발로란트', '배틀그라운드', '오버워치', '이터널 리턴', '도타 2', '로켓 리그'];
+const guestGames = ['리그 오브 레전드', '발로란트', '배틀그라운드'];
 const interestLimit = 3;
 const officialChannels: Record<string, string> = {
+  '배틀그라운드': 'https://www.youtube.com/@pubgesportskr/live',
   '오버워치': 'https://www.youtube.com/@ow_esports_kr/streams',
   '이터널 리턴': 'https://www.youtube.com/@EternalReturnKR/streams',
 };
@@ -263,7 +267,8 @@ function EventCard({ card, matches, now, fallback }: {
   const event = match ?? card;
   const sources = eventSources(event);
   const mayPlay = canOpenBroadcast(event, now) ||
-    ((event.kind !== 'match' || event.status === 'finished') && sources.some(source => source.embed));
+    ((event.kind !== 'match' || event.status === 'finished') &&
+      sources.some(source => source.embed && !source.embed.includes('/embed/live_stream?')));
   return (
     <div className="game esports-event-card">
       <p>{event.game}</p>
@@ -381,7 +386,7 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
   for (const [key, game] of Object.entries(customGames)) options.set('custom:' + key, game.name);
   const savedGames = (settings?.selectedGames ?? settings?.games ?? [])
     .filter(game => options.has(game)).slice(0, interestLimit);
-  const gameOptions = member ? savedGames : games;
+  const gameOptions = member ? savedGames : guestGames;
 
   function chooseGame(game: string) {
     setSelectedGame(game);
@@ -449,7 +454,7 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
   const custom = selectedGame.startsWith('custom:') ? customGames[selectedGame.slice(7)] : undefined;
   const dayStart = Math.floor((now + koreaOffsetMs) / dayMs) * dayMs - koreaOffsetMs;
   const listedMatches = custom ? [] : matches.filter(match =>
-    (!member || savedGames.includes(match.game)) && (!selectedGame || match.game === selectedGame));
+    gameOptions.includes(match.game) && (!selectedGame || match.game === selectedGame));
   function isToday(match: EsportsEvent) {
     const start = Date.parse(match.starts_at);
     return start >= dayStart && start < dayStart + dayMs;
@@ -550,7 +555,7 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
           </div>
         </div>
         {!schedule && <p role="status">경기 일정을 확인하고 있습니다.</p>}
-        {schedule && !schedule.scheduleAvailable && <p role="status">오늘 경기 일정을 확인하지 못했습니다.</p>}
+        {schedule && !schedule.scheduleAvailable && !(selectedGame && today.length) && <p role="status">{today.length ? '일부 종목의 일정을 확인하지 못했습니다.' : '오늘 경기 일정을 확인하지 못했습니다.'}</p>}
         {schedule?.scheduleAvailable && !schedule.liveAvailable && <p role="status">실시간 진행 상태를 확인하지 못했습니다.</p>}
         {schedule?.scheduleAvailable && !today.length && <p>{selectedGame ? `오늘 ${selectedGame} 경기 일정이 없습니다.` : '오늘 경기 일정이 없습니다.'}</p>}
         {!!today.length && (

@@ -23,6 +23,25 @@ function playableEmbed(value) {
   return url && /^https:\/\/(?:www\.)?(?:youtube(?:-nocookie)?\.com\/embed\/|chzzk\.naver\.com\/embed\/clip\/)/.test(url) ? url : null;
 }
 
+const pubgLive = 'https://www.youtube.com/channel/UCAl4HWznMn7KhKBRFO5eiFA/live';
+const pgcUrl = 'https://pubgesports.com/ko/news/11316';
+
+// Match days and Korean start times from the organizer's PGC 2026 announcement.
+function pgcSchedule(time) {
+  const date = new Date(koreaDayStart(time) + koreaOffsetMs).toISOString().slice(0, 10);
+  const day = Number(date.slice(-2));
+  if (!date.startsWith('2026-12-') || ![1, 2, 3, 4, 5, 6, 11, 12, 13].includes(day)) return [];
+  const stage = day === 1 ? '퀄리파잉 스테이지' : day === 6 ? '서바이벌 파이널'
+    : day < 6 ? `서바이벌 스테이지 ${day - 1}일차` : `그랜드 파이널 ${day - 10}일차`;
+  const start = Date.parse(date + (day === 13 ? 'T18:00' : 'T20:00') + ':00+09:00');
+  return [{
+    slug: 'pgc-2026-' + date, game: '배틀그라운드', title: 'PGC 2026 ' + stage,
+    starts_at: new Date(start).toISOString(), league: 'PUBG Global Championship 2026',
+    kind: 'match', broadcast_group: 'pgc-2026', event_url: pgcUrl, watch_url: pubgLive,
+    broadcast_available: time >= start - 5 * 60_000,
+  }];
+}
+
 const pglChannels = [
   'https://www.youtube.com/@PGL/streams',
   'https://www.twitch.tv/pgl',
@@ -32,6 +51,10 @@ const pglChannels = [
 ];
 
 export function addEsportsBroadcastFallback(event) {
+  if (event.slug === 'pgc-2026') {
+    return { ...event, broadcast_group: event.slug,
+      watch_url: !event.watch_url || event.watch_url === pgcUrl ? pubgLive : event.watch_url };
+  }
   const date = Date.parse(event.starts_at);
   const eventNames = [event.league, event.series, event.tournament, event.title].filter(Boolean).join(' ');
   if (event.game !== 'CS2' || date < Date.parse('2026-11-24T00:00:00+09:00') ||
@@ -141,7 +164,8 @@ export function createTodayMatches(token, fetchMatches = fetch, now = Date.now) 
   }
 
   async function getSnapshot() {
-    if (!token) return { matches: [], scheduleAvailable: false, liveAvailable: false };
+    const official = pgcSchedule(now());
+    if (!token) return { matches: official, scheduleAvailable: false, liveAvailable: false };
     const day = koreaDayStart(now());
     const [scheduled, running] = await Promise.all([
       cached(schedule, day, 5 * 60_000, false),
@@ -155,6 +179,16 @@ export function createTodayMatches(token, fetchMatches = fetch, now = Date.now) 
       const previous = matches.get(match.slug);
       const streams = [...new Set([...match.streams, ...(previous?.streams ?? [])])];
       matches.set(match.slug, { ...match, streams, watch_url: streams[0] ?? null });
+    }
+    for (const session of official) {
+      const existing = [...matches.values()].find(match => match.game === session.game &&
+        match.starts_at === session.starts_at &&
+        /PUBG Global Championship|\bPGC\b/i.test([match.title, match.league, match.series].join(' ')));
+      if (existing) {
+        existing.streams = [...new Set([...existing.streams, pubgLive])];
+        existing.broadcast_group = session.broadcast_group;
+        existing.broadcast_available = existing.status !== 'finished' && session.broadcast_available;
+      } else matches.set(session.slug, session);
     }
     return {
       matches: [...matches.values()].sort((a, b) => a.starts_at.localeCompare(b.starts_at)),
