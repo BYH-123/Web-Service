@@ -38,7 +38,7 @@ function pgcSchedule(time) {
     slug: 'pgc-2026-' + date, game: '배틀그라운드', title: 'PGC 2026 ' + stage,
     starts_at: new Date(start).toISOString(), league: 'PUBG Global Championship 2026',
     kind: 'match', broadcast_group: 'pgc-2026', event_url: pgcUrl, watch_url: pubgLive,
-    streams: day === 1 ? [pubgLive, 'https://www.youtube.com/watch?v=MEaQNVsaWeg'] : [pubgLive],
+    streams: day === 1 ? ['https://www.youtube.com/watch?v=mFDtbSfoQxY', pubgLive] : [pubgLive],
     broadcast_available: time >= start - 5 * 60_000,
   }];
 }
@@ -95,10 +95,37 @@ export function addEsportsBroadcastFallback(event) {
   return { ...event, broadcast_group: 'pgl-singapore-2026', streams, watch_url: event.watch_url ?? streams[0] };
 }
 
-export function createTodayMatches(token, fetchMatches = fetch, now = Date.now) {
+export function createTodayMatches(token, fetchMatches = fetch, now = Date.now, fetchChannel = fetch) {
   const schedule = { day: null, until: 0, promise: null };
   const live = { day: null, until: 0, promise: null };
   let rateLimitedUntil = 0;
+
+  let koreanFeed;
+  async function resolveKoreanFeed(session) {
+    if (!session.broadcast_available || session.streams[0] !== pubgLive) return;
+    if (koreanFeed?.slug !== session.slug || now() >= koreanFeed.until) {
+      const previous = koreanFeed?.slug === session.slug ? koreanFeed.url : null;
+      const entry = { slug: session.slug, until: now() + 60_000, url: previous };
+      koreanFeed = entry;
+      entry.request = (async () => {
+        try {
+          const response = await fetchChannel(pubgLive, { signal: AbortSignal.timeout(3500) });
+          if (!response.ok) return;
+          const page = await response.text();
+          const json = page.match(/ytInitialPlayerResponse\s*=\s*(\{[^]*?\});\s*<\/script>/)?.[1];
+          const video = json && JSON.parse(json).videoDetails;
+          if (video?.isLive && video.channelId === 'UCAl4HWznMn7KhKBRFO5eiFA' &&
+              /\bPGC\s*2026\b/i.test(video.title) && /^[\w-]{11}$/.test(video.videoId)) {
+            entry.url = 'https://www.youtube.com/watch?v=' + video.videoId;
+            entry.until = now() + 5 * 60_000;
+          }
+        } catch { /* Keep the same day's last confirmed stream and channel link. */ }
+      })();
+    }
+    const entry = koreanFeed;
+    await entry.request;
+    if (entry.url) session.streams.unshift(entry.url);
+  }
 
   async function collect(start, running) {
     const end = start + dayMs;
@@ -187,6 +214,11 @@ export function createTodayMatches(token, fetchMatches = fetch, now = Date.now) 
 
   async function getSnapshot() {
     const official = [...pgcSchedule(now()), ...redBullSchedule(now())];
+    const pgc = official.find(session => session.broadcast_group === 'pgc-2026');
+    if (pgc) {
+      await resolveKoreanFeed(pgc);
+      pgc.watch_url = pgc.streams[0];
+    }
     if (!token) return { matches: official, scheduleAvailable: false, liveAvailable: false };
     const day = koreaDayStart(now());
     const [scheduled, running] = await Promise.all([
@@ -212,7 +244,8 @@ export function createTodayMatches(token, fetchMatches = fetch, now = Date.now) 
         match.starts_at === session.starts_at &&
         /PUBG Global Championship|\bPGC\b/i.test([match.title, match.league, match.series].join(' ')));
       if (existing) {
-        existing.streams = [...new Set([...existing.streams, ...session.streams])];
+        existing.streams = [...new Set([...session.streams, ...existing.streams])];
+        existing.watch_url = session.watch_url;
         existing.broadcast_group = session.broadcast_group;
         existing.broadcast_available = existing.status !== 'finished' && session.broadcast_available;
       } else matches.set(session.slug, session);
