@@ -96,6 +96,47 @@ async function loadStorePage(url) {
   return load(await response.text());
 }
 
+async function currentEpicOffers(giveawaysOnly = false) {
+  const url = new URL('https://graphql.epicgames.com/graphql');
+  url.searchParams.set('query', '{ Catalog { searchStore(country:"KR", allowCountries:"KR", locale:"ko", category:"games/edition/base", onSale:true, count:40) { elements { title productSlug catalogNs { mappings(pageType:"productHome") { pageSlug } } keyImages { type url } price(country:"KR") { totalPrice { originalPrice discountPrice currencyCode currencyInfo { decimals } } lineOffers { appliedRules { endDate } } } } } } }');
+  const source = giveawaysOnly
+    ? 'https://store-site-backend-static.ak.epicgames.com/freeGamesPromotions?locale=ko&country=KR&allowCountries=KR'
+    : url;
+  const response = await fetch(source, {signal:AbortSignal.timeout(8000)});
+  if (!response.ok) throw new Error('Epic catalog HTTP ' + response.status);
+  const payload = await response.json();
+  const items = payload.data?.Catalog?.searchStore?.elements;
+  if (payload.errors?.length || !Array.isArray(items)) throw new Error('Invalid Epic catalog response');
+  const offers = [];
+  for (const item of items) {
+    const price = item?.price?.totalPrice;
+    const slug = (item?.catalogNs?.mappings?.[0]?.pageSlug || item?.productSlug || '').replace(/\/home$/, '');
+    if (!item?.title || !/^[\w-]+$/.test(slug) || price?.currencyCode !== 'KRW' ||
+        !Number.isSafeInteger(price.originalPrice) || !Number.isSafeInteger(price.discountPrice) ||
+        price.discountPrice < 0 || price.originalPrice <= price.discountPrice) continue;
+    const scale = 10 ** (price.currencyInfo?.decimals ?? 0);
+    const dates = (item.price.lineOffers ?? []).flatMap(line => line.appliedRules ?? [])
+      .map(rule => Date.parse(rule.endDate)).filter(Number.isFinite);
+    if (giveawaysOnly) {
+      const active = (item.promotions?.promotionalOffers ?? []).flatMap(group => group.promotionalOffers ?? [])
+        .filter(offer => Date.parse(offer.startDate) <= Date.now() && Date.parse(offer.endDate) > Date.now());
+      if (price.discountPrice !== 0 || !active.length) continue;
+      dates.push(...active.map(offer => Date.parse(offer.endDate)));
+    }
+    const end = dates.length ? Math.min(...dates) : null;
+    if (end !== null && end <= Date.now()) continue;
+    offers.push(deal('epic', slug, item.title, 'https://store.epicgames.com/ko/p/' + slug,
+      Math.round(100 * (1 - price.discountPrice / price.originalPrice)), {
+        original_price:price.originalPrice / scale, sale_price:price.discountPrice / scale,
+        ends_at:end === null ? null : new Date(end).toISOString(),
+        offer_type:price.discountPrice === 0 ? 'giveaway' : 'discount',
+        image_url:item.keyImages?.find(image => image.type === 'OfferImageWide')?.url ?? null,
+      }));
+  }
+  if (items.length && !offers.length) throw new Error('No usable Korean prices in Epic catalog');
+  return offers;
+}
+
 async function loadEpicDiscounts(url) {
   let $;
   try {
@@ -153,7 +194,7 @@ export async function getExtraStoreDeals(store) {
   if (store !== 'epic' && Date.now() >= campaignReviewAt) return [];
   const now = Date.now();
   const cached = cache.get(store);
-  if (cached && now < cached.expiresAt) return cached.deals;
+  if (cached && now < cached.expiresAt) return cached.deals.filter(entry => !entry.ends_at || Date.parse(entry.ends_at) > now);
 
   const blocked = forbidden.get(store);
   if (blocked && now < blocked.retryAt) {
@@ -167,10 +208,26 @@ export async function getExtraStoreDeals(store) {
 
   const { url, parse, loadPage = loadStorePage } = extraDealSources[store];
   async function refresh() {
-    const page = await loadPage(url);
+    let entries;
+    if (store === 'epic') {
+      try {
+        entries = await currentEpicOffers();
+      } catch (catalogError) {
+        try {
+          entries = parse(await loadPage(url));
+          if (!entries.length) throw new Error('Epic sale cards unavailable');
+        } catch (pageError) {
+          entries = await currentEpicOffers(true);
+          if (!entries.length) throw new Error(catalogError.message + ' / ' + pageError.message);
+          entries = entries.map(entry => ({...entry, price_note:'에픽 공식 무료 배포 행사'}));
+        }
+      }
+    } else {
+      entries = parse(await loadPage(url));
+    }
     const unique = new Map();
     const checkedAt = new Date().toISOString();
-    for (const entry of parse(page)) {
+    for (const entry of entries) {
       if (unique.has(entry.product_id)) continue;
       unique.set(entry.product_id, { ...entry, checked_at: checkedAt });
       if (unique.size === resultLimit) break;
@@ -182,10 +239,10 @@ export async function getExtraStoreDeals(store) {
   }
 
   const result = refresh().catch((error) => {
-    if (error.status !== 403) throw error;
+    if (store !== 'epic' && error.status !== 403) throw error;
 
     const checked = Date.now();
-    const retryDelay = store === 'epic' || store === 'battle_net'
+    const retryDelay = store === 'battle_net'
       ? fallbackLifetime
       : cacheDuration;
     forbidden.set(store, { error, retryAt: checked + retryDelay });
