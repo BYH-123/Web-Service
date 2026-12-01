@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 const fields = {
   upcoming: { image_url:'optionalUrl', title:'text', source_url:'url', releases:'releases' },
   deals: { image_url:'optionalUrl', title:'text', product_url:'url', original_price:'price', sale_price:'price', discount_percent:'percent', price_note:'optional', ends_at:'optionalTime' },
-  esports: { title:'text', game:'text', watch_url:'optionalUrl', event_url:'optionalUrl', starts_at:'time' },
+  esports: { title:'text', game:'text', watch_url:'esportsUrl', event_url:'esportsUrl', starts_at:'time' },
   news: { title:'text', summary:'optional', category:'text', source_name:'text', source_url:'url' },
 };
 const identity = {
@@ -21,6 +21,7 @@ function valid(type, v) {
   switch (type) {
     case 'text': return typeof v === 'string' && !!v.trim() && v.length <= 250;
     case 'optional': return typeof v === 'string' && v.length <= 3000;
+    case 'esportsUrl': return v === null || valid('url', v) && !/(^|\.)chzzk\.naver\.com\.?$/i.test(new URL(v).hostname);
     case 'optionalUrl': if (v === null) return true;
     case 'url': return typeof v === 'string' && v.length <= 2048 && URL.canParse(v) && new URL(v).protocol === 'https:';
     case 'price': return v === null || Number.isSafeInteger(v) && v >= 0;

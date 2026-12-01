@@ -37,7 +37,7 @@ function canOpenBroadcast(event: EsportsEvent, now: number) {
   const untilStart = Date.parse(event.starts_at) - now;
   return event.live || event.broadcast_available ||
     (event.status === 'not_started' && untilStart >= -broadcastGraceMs && untilStart <= broadcastLeadMs &&
-      eventSources(event).some(source => source.platform === 'YouTube' && source.embed));
+      eventSources(event).some(source => source.embed));
 }
 
 type VideoAudio = { volume: number; muted: boolean };
@@ -87,20 +87,6 @@ function broadcastSource(watchUrl: string | null): BroadcastSource | null {
     return { platform: 'YouTube', url: `https://www.youtube.com${path}`,
       embed: channel ? `https://www.youtube-nocookie.com/embed/live_stream?channel=${channel}&autoplay=1&mute=1&enablejsapi=1&origin=${encodeURIComponent(location.origin)}` : undefined };
   }
-  if (url.hostname === 'chzzk.naver.com') {
-    const clipId = url.pathname.match(/^\/(?:clips|embed\/clip)\/([\w-]+)\/?$/)?.[1];
-    if (clipId) {
-      return {
-        platform: '치지직',
-        url: `https://chzzk.naver.com/clips/${clipId}`,
-        embed: `https://chzzk.naver.com/embed/clip/${clipId}`,
-      };
-    }
-    const channel = path.match(/^\/(?:live\/)?([a-f0-9]{32})$/i)?.[1];
-    if (channel || /^\/video\/\d+$/.test(path)) {
-      return { platform: '치지직', url: `https://chzzk.naver.com${channel ? '/live/' + channel.toLowerCase() : path}` };
-    }
-  }
   return null;
 }
 
@@ -115,19 +101,27 @@ function eventSources(event: EsportsEvent) {
     const link = url && URL.canParse(url) ? new URL(url) : null;
     if (!link || link.protocol !== 'https:' || link.username || link.password || link.port) continue;
     const host = link.hostname.replace(/^www\./, '');
+    if (/(^|\.)chzzk\.naver\.com\.?$/i.test(host)) continue;
+    const channel = link.pathname.match(/^\/([\w-]+)\/?$/)?.[1];
+    let embed: string | undefined;
+    if (channel && host === 'twitch.tv' && !['directory', 'downloads', 'videos', 'settings'].includes(channel)) {
+      embed = `https://player.twitch.tv/?channel=${channel}&parent=${encodeURIComponent(location.hostname)}&autoplay=true&muted=true`;
+    } else if (channel && host === 'kick.com' && !['categories', 'browse', 'search'].includes(channel)) {
+      embed = `https://player.kick.com/${channel}?autoplay=true&muted=true`;
+    }
     const platform = host === 'twitch.tv' || host.endsWith('.twitch.tv') ? 'Twitch'
       : host === 'kick.com' ? 'Kick'
       : host === 'sooplive.co.kr' || host.endsWith('.sooplive.co.kr') ? 'SOOP'
       : host;
-    sources.set(link.href, { url: link.href, platform });
+    sources.set(link.href, { url: link.href, platform, embed });
   }
   return [...sources.values()].sort((a, b) => Number(b.platform === 'YouTube') - Number(a.platform === 'YouTube'));
 }
 
-function SourceLink({ source }: { source: BroadcastSource }) {
+function SourceLink({ source, directory = false }: { source: BroadcastSource; directory?: boolean }) {
   const channel = ['Twitch', 'Kick', 'SOOP'].includes(source.platform) ? new URL(source.url).pathname.split('/')[1] : '';
   return <a href={source.url} target="_blank" rel="noopener noreferrer">
-    {source.platform}{channel && ` (${channel})`}에서 시청 ↗
+    {directory ? "대회 채널 보기" : `${source.platform}${channel ? ` (${channel})` : ""}에서 시청`} ↗
   </a>;
 }
 
@@ -217,7 +211,7 @@ function Broadcast({ title, sources, eventUrl }: { title: string; sources: Broad
     return () => { clearInterval(timer); window.removeEventListener('message',receive); };
   },[source,embed,playerId,retry]);
   return <>
-    {embed && <iframe ref={frame} id={playerId} key={embed + retry} className="esports-player" src={embed} title={title} allow={current?.platform === 'YouTube' ? 'autoplay; fullscreen' : 'fullscreen'} allowFullScreen />}
+    {embed && <iframe ref={frame} id={playerId} key={embed + retry} className="esports-player" src={embed} title={title} allow="autoplay; fullscreen" allowFullScreen />}
     {current && !playable.length && <button onClick={() => { setFailed([]); setRetry(value => value + 1); }}>중계 다시 재생</button>}
     {current && playable.length > 1 && <button onClick={() => setFailed(previous => [...previous,current.url])}>다른 중계로 전환</button>}
     {!embed && <p>{sources.length ? '아래 링크에서 중계를 시청할 수 있어요.' : '경기 데이터에 중계 주소가 아직 제공되지 않았어요.'}</p>}
@@ -241,7 +235,12 @@ const guestGames = ['리그 오브 레전드', '발로란트', '배틀그라운�
 const interestLimit = 3;
 const officialChannels: Record<string, string> = {
   '배틀그라운드': 'https://www.youtube.com/@pubgesportskr/live',
-  '오버워치': 'https://www.youtube.com/@ow_esports_kr/streams',
+  '리그 오브 레전드': 'https://www.youtube.com/@lolesports/streams',
+  '발로란트': 'https://www.youtube.com/@ValorantEsports/streams',
+  'CS2': 'https://www.youtube.com/@PGL/streams',
+  '도타 2': 'https://www.youtube.com/channel/UCTQKT5QqO3h7y32G8VzuySQ/streams',
+  '로켓 리그': 'https://www.youtube.com/channel/UCdKuPY64fEpI4cdlBSyvEJw/streams',
+  '오버워치': 'https://www.youtube.com/channel/UCiAInBL9kUzz1XRxk66v-gw/streams',
   '이터널 리턴': 'https://www.youtube.com/@EternalReturnKR/streams',
 };
 
@@ -268,20 +267,21 @@ function EventCard({ card, matches, now, fallback }: {
   const match = card.kind === 'match' ? undefined : featuredMatch(card, matches, now);
   const event = match ?? card;
   const sources = eventSources(event);
+  const eventUrl = event.event_url && !/(^|\.)chzzk\.naver\.com\.?$/i.test((URL.canParse(event.event_url) ? new URL(event.event_url).hostname : '')) ? event.event_url : null;
   const mayPlay = canOpenBroadcast(event, now) ||
     ((event.kind !== 'match' || event.status === 'finished') &&
-      sources.some(source => source.embed && !source.embed.includes('/embed/live_stream?')));
+      sources.some(source => source.platform === 'YouTube' && source.embed && !source.embed.includes('/embed/live_stream?')));
   return (
     <div className="game esports-event-card">
       <p>{event.game}</p>
       <h3>{card.title}</h3>
       {match ? <p>{match.title}</p> : event.kind === 'match' && (event.series || event.league) && <p>{event.series || event.league}</p>}
       <p>시작 <time dateTime={event.starts_at}>{dateTime.format(new Date(event.starts_at))}</time> (KST)</p>
-      {!sources.length && fallback && <SourceLink source={fallback} />}
+      {!sources.length && fallback && <SourceLink source={fallback} directory />}
       {mayPlay && (sources.length > 0 || !fallback)
-        ? <Broadcast key={event.slug} title={event.title + ' 중계'} sources={sources} eventUrl={event.event_url} />
+        ? <Broadcast key={event.slug} title={event.title + ' 중계'} sources={sources} eventUrl={eventUrl} />
         : sources.length ? sources.map(source => <SourceLink key={source.url} source={source} />)
-        : event.event_url && <a href={event.event_url} target="_blank" rel="noopener noreferrer">공식 일정 보기 ↗</a>}
+        : eventUrl && <a href={eventUrl} target="_blank" rel="noopener noreferrer">공식 일정 보기 ↗</a>}
     </div>
   );
 }
@@ -425,7 +425,7 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
     const source = broadcastSource(String(fields.get('gameUrl') ?? '').trim());
     const key = gameKey(name);
     if (!key || !source || source.url.length > 500) {
-      setAddError('게임 이름과 YouTube 또는 치지직의 영상·방송·채널 주소를 입력해 주세요.');
+      setAddError('게임 이름과 YouTube의 영상·방송·채널 주소를 입력해 주세요.');
       return;
     }
     if (Object.hasOwn(customGames, key) || games.some(game => gameKey(game) === key)) {
@@ -522,7 +522,7 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
           <label>게임 이름 <input name="gameName" required maxLength={80} disabled={saving} /></label>
           <label>방송 주소 <input name="gameUrl" type="url" required maxLength={500} disabled={saving}
             placeholder="https://…" aria-describedby="esports-url-help" /></label>
-          <p id="esports-url-help">YouTube 또는 치지직 주소를 입력하세요.</p>
+          <p id="esports-url-help">YouTube 주소를 입력하세요.</p>
           {addError && <p role="alert">{addError}</p>}
           <div className="deal-controls">
             <button type="submit" disabled={saving}>추가</button>
@@ -546,7 +546,7 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
       </div>}
       {!card && !custom && fallback && <div className="game esports-event-card">
         <h3>{selectedGame}</h3>
-        <SourceLink source={fallback} />
+        <SourceLink source={fallback} directory />
       </div>}
       {!custom && (!member || savedGames.length > 0) && <section className="esports-schedule" aria-labelledby="esports-schedule-heading">
         <div className="esports-schedule-header">

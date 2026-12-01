@@ -8,8 +8,17 @@ const sessionSeconds = 60 * 60;
 const esportsPreferences = '/api/me/esports';
 const esportsGames = ['CS2', '리그 오브 레전드', '발로란트', '배틀그라운드'];
 const selectableEsportsGames = [...esportsGames, '오버워치', '이터널 리턴', '도타 2', '로켓 리그'];
-const broadcastUrl = /^https:\/\/(?:www\.youtube\.com\/watch\?v=[\w-]{11}|chzzk\.naver\.com\/(?:live\/[a-f0-9]{32}\/?|video\/\d+\/?|clips\/[\w-]+))$/i;
+const broadcastUrl = /^https:\/\/www\.youtube\.com\/watch\?v=[\w-]{11}$/i;
 const youtubeChannelPath = /^\/(?:@(?:[\w.-]|%[\da-f]{2})+|(?:channel|c|user)\/[\w.-]+)(?:\/(?:live|streams))?$/i;
+
+function visiblePreferences(settings = {}) {
+  const allowed = url => !/(^|\.)chzzk\.naver\.com\.?$/i.test(URL.parse(url)?.hostname ?? '');
+  const customGames = Object.fromEntries(Object.entries(settings.customGames ?? {}).filter(([, game]) => allowed(game.url)));
+  const slots = (settings.slots ?? [null, null, null]).map(slot => slot?.url && !allowed(slot.url) ? null : slot);
+  const keys = new Set([...Object.keys(customGames), ...slots.filter(slot => slot?.url).map(slot => slot.title.trim().normalize('NFKC').toLowerCase())]);
+  const selectedGames = (settings.selectedGames ?? settings.games ?? []).filter(key => !key.startsWith('custom:') || keys.has(key.slice(7)));
+  return { ...settings, customGames, slots, selectedGames };
+}
 
 function parseEsportsPreferences(body) {
   const { games, slots } = body ?? {};
@@ -134,7 +143,7 @@ export function mountAuth(app) {
   });
   app.get(esportsPreferences, async (_req, res) => {
     const result = await pool.query('select settings from game_auth.esports_preferences where user_id=$1', [res.locals.member]);
-    res.json(result.rows[0]?.settings ?? { games: [], slots: [null, null, null] });
+    res.json(visiblePreferences(result.rows[0]?.settings));
   });
   app.put(esportsPreferences, express.json({ limit: '8kb' }), async (req, res) => {
     const settings = parseEsportsPreferences(req.body);
@@ -152,7 +161,7 @@ export function mountAuth(app) {
     }
     const member = res.locals.member;
     const result = await pool.query('select settings from game_auth.esports_preferences where user_id=$1', [member]);
-    const settings = result.rows[0]?.settings;
+    const settings = visiblePreferences(result.rows[0]?.settings);
     const available = new Set(selectableEsportsGames);
     for (const key of Object.keys(settings?.customGames ?? {})) available.add('custom:' + key);
     for (const slot of settings?.slots ?? []) {
@@ -179,10 +188,11 @@ export function mountAuth(app) {
       on conflict (user_id) do update set settings = jsonb_set(p.settings, '{customGames}',
         coalesce(p.settings->'customGames', '{}'::jsonb) || (excluded.settings->'customGames'))
       where not coalesce(p.settings->'customGames', '{}'::jsonb) ? $2
+         or lower(p.settings->'customGames'->$2->>'url') like 'https://chzzk.naver.com/%'
       returning settings->'customGames' as games`,
     [res.locals.member, key, JSON.stringify(game)]);
     if (!result.rowCount) return res.sendStatus(409);
-    res.json(result.rows[0].games);
+    res.json(visiblePreferences({ customGames: result.rows[0].games }).customGames);
   });
   app.all('/api/auth/*splat', toNodeHandler(async (request) => {
     const response = await auth.handler(request);

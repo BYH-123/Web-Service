@@ -15,12 +15,12 @@ function koreaDayStart(time) {
 
 function httpsUrl(value) {
   const url = typeof value === 'string' ? URL.parse(value) : null;
-  return url?.protocol === 'https:' && !url.username && !url.password && !url.port ? url.href : null;
+  return url?.protocol === 'https:' && !/(^|\.)chzzk\.naver\.com\.?$/i.test(url.hostname) && !url.username && !url.password && !url.port ? url.href : null;
 }
 
 function playableEmbed(value) {
   const url = httpsUrl(value);
-  return url && /^https:\/\/(?:www\.)?(?:youtube(?:-nocookie)?\.com\/embed\/|chzzk\.naver\.com\/embed\/clip\/)/.test(url) ? url : null;
+  return url && /^https:\/\/(?:www\.)?youtube(?:-nocookie)?\.com\/embed\//.test(url) ? url : null;
 }
 
 const pubgLive = 'https://www.youtube.com/channel/UCAl4HWznMn7KhKBRFO5eiFA/live';
