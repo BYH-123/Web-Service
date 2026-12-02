@@ -52,6 +52,7 @@ function MemberRow({user,refresh}:{user:Member;refresh:()=>void}) {
 
 function Manager({section,targetId}:{section:Section;targetId:string}) {
   const [text,setText] = useState('');
+  const [store, setStore] = useState('');
   const [query,setQuery] = useState('');
   const [offset,setOffset] = useState(0);
   const [revision,setRevision] = useState(0);
@@ -85,10 +86,17 @@ function Manager({section,targetId}:{section:Section;targetId:string}) {
     load().catch(()=>{if (!controller.signal.aborted) setStatus('error');});
     return ()=>controller.abort();
   },[section,query,offset,revision]);
-  const visible = rows.filter(r=>[r.title,r.game,r.store,r.source_name].some(v=>String(v??'').toLowerCase().includes(text.trim().toLowerCase())));
+  const storeNames: Record<string,string> = {steam:'Steam', epic:'Epic Games Store', microsoft:'Microsoft Store', ea:'EA', battle_net:'Battle.net', ubisoft:'Ubisoft'};
+  const storeKeys = [...new Set(['steam','epic','microsoft', ...rows.map(row=>row.store).filter((key): key is string=>typeof key==='string' && !!key)])];
+  const storeRows = section==='deals' && store ? rows.filter(row=>row.store===store) : rows;
+  const visible = storeRows.filter(r=>[r.title,r.game,r.store,r.source_name].some(v=>String(v??'').toLowerCase().includes(text.trim().toLowerCase())));
   const selectedMember = members.find(u=>u.id===selected) ?? members[0];
   const selectedRow = visible.find((r,i)=>String(r.admin_id??i)===selected) ?? (selected && selected===targetId ? undefined : visible[0]);
   return <section aria-label={sections[section]}><h2>{sections[section]}</h2>
+    {section==='deals' && <div role="group" aria-label="스토어 선택" className="admin-tabs">
+      {['', ...storeKeys].map(key=><button type="button" key={key} aria-pressed={store===key}
+        onClick={()=>{setStore(key);setSelected('');}}>{key ? storeNames[key] ?? key : '전체'}</button>)}
+    </div>}
     <form className="admin-search" onSubmit={e=>{e.preventDefault();setOffset(0);setQuery(text.trim());}}>
       <label>{section==='members'?'닉네임·이메일 검색':'항목 검색'} <input type="search" value={text} onChange={e=>setText(e.target.value)}/></label>
       {section==='members' && <button>검색</button>}
