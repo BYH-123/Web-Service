@@ -1,3 +1,4 @@
+import { Profile } from './Profile';
 import { ReportForm, ReportInbox } from './Reports';
 import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
@@ -121,8 +122,8 @@ export function AdminDashboard() {
   </section>;
 }
 
-export function AdminAccess({member,children}:{member:string|null;children:ReactNode}) {
-  const [management,setManagement] = useState(false);
+export function AdminAccess({member,children,onRename}:{member:string|null;children:ReactNode;onRename:(name:string)=>void}) {
+  const [tab,setTab] = useState<'home'|'support'|'profile'|'admin'>('home');
   const [verified,setVerified] = useState<string|null>(null);
   useEffect(() => {
     setVerified(null);
@@ -134,13 +135,14 @@ export function AdminAccess({member,children}:{member:string|null;children:React
     return () => controller.abort();
   },[member]);
   const active = !!member && verified === member;
-  const [support,setSupport] = useState(false);
+
   return <>
     <nav className="admin-tabs" aria-label="화면 선택">
-      <button aria-pressed={!support && !management} onClick={()=>{setSupport(false);setManagement(false);}}>게임 정보</button>
-      <button aria-pressed={support} onClick={()=>setSupport(true)}>신고·문의</button>
-      {active && <button aria-pressed={!support && management} onClick={()=>{setSupport(false);setManagement(true);}}>관리자 센터</button>}
+      <button aria-pressed={tab==='home'} onClick={()=>setTab('home')}>게임 정보</button>
+      <button aria-pressed={tab==='support'} onClick={()=>setTab('support')}>신고·문의</button>
+      {member && <button aria-pressed={tab==='profile'} onClick={()=>setTab('profile')}>개인정보 수정</button>}
+      {active && <button aria-pressed={tab==='admin'} onClick={()=>setTab('admin')}>관리자 센터</button>}
     </nav>
-    {support ? <ReportForm /> : active && management ? <AdminDashboard /> : children}
+    {tab==='support' ? <ReportForm member={member}/> : member && tab==='profile' ? <Profile onRename={onRename}/> : active && tab==='admin' ? <AdminDashboard /> : children}
   </>;
 }

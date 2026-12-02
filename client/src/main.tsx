@@ -235,8 +235,9 @@ function Home({member}:{member:string|null}) {
 
 function App() {
   const [member,setMember] = useState<string | null>(null);
-  return <main><header className="mast"><a className="brand" href="./">Game<span>Info</span></a><nav aria-label="게임 정보 바로가기">{[['upcoming','출시 예정'],['deals-heading','할인'],['esports-heading','e스포츠'],['industry-news-heading','뉴스']].map(([id,name])=><a href={'#'+id} key={id}>{name}</a>)}</nav><Account onMember={setMember} /></header>
-    <AdminAccess key={member ?? 'guest'} member={member}><Home member={member} /></AdminAccess>
+  const [renamed,setRenamed] = useState<{id:string;name:string}|null>(null);
+  return <main><header className="mast"><a className="brand" href="./">Game<span>Info</span></a><nav aria-label="게임 정보 바로가기">{[['upcoming','출시 예정'],['deals-heading','할인'],['esports-heading','e스포츠'],['industry-news-heading','뉴스']].map(([id,name])=><a href={'#'+id} key={id}>{name}</a>)}</nav><Account displayName={renamed?.id===member ? renamed?.name : undefined} onMember={setMember} /></header>
+    <AdminAccess key={member ?? 'guest'} member={member} onRename={name=>member && setRenamed({id:member,name})}><Home member={member} /></AdminAccess>
   </main>;
 }
 

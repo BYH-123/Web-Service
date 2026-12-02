@@ -6,7 +6,7 @@ const categories = {image:'이미지 오류',issue:'이용 불편',question:'문
 const statuses = {open:'접수',working:'확인 중',done:'처리 완료'};
 type ImageSection = 'upcoming'|'deals';
 
-export function ReportForm() {
+export function ReportForm({member}:{member:string|null}) {
   const [requestId,setId] = useState(()=>crypto.randomUUID());
   const [busy,setBusy] = useState(false);
   const [sent,setSent] = useState(false);
@@ -18,7 +18,7 @@ export function ReportForm() {
     try {
       const res = await fetch('/api/reports',{method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({requestId,category:data.get('category'),section:data.get('section'),
-          itemId:null,itemTitle:data.get('itemTitle')??'',message:data.get('message')})});
+          guestName:data.get('guestName'),itemId:null,itemTitle:data.get('itemTitle')??'',message:data.get('message')})});
       if (!res.ok) throw Error();
       setSent(true);
     } catch {setError('접수하지 못했습니다. 입력 내용을 확인한 뒤 다시 시도해 주세요.');}
@@ -28,6 +28,7 @@ export function ReportForm() {
     <p role="status">접수됐습니다. 관리자 센터로 전달했습니다.</p>
     <button onClick={()=>{setId(crypto.randomUUID());setSent(false);}}>새 문의 작성</button></> :
     <form onSubmit={submit}><fieldset disabled={busy}>
+      {!member && <label>비회원 닉네임 (선택)<input name="guestName" maxLength={60} placeholder="비우면 익명으로 표시"/></label>}
       <label>문의 유형<select name="category" defaultValue="issue">{Object.entries(categories).map(([key,name])=><option key={key} value={key}>{name}</option>)}</select></label>
         <label>관련 화면<select name="section">{Object.entries(areas).map(([key,name])=><option key={key} value={key}>{name}</option>)}</select></label>
         <label>항목 이름 (선택)<input name="itemTitle" maxLength={250}/></label>
@@ -37,7 +38,7 @@ export function ReportForm() {
     </fieldset></form>}</section>;
 }
 
-type Report = {id:string;category:keyof typeof categories;section:keyof typeof areas;item_id:string|null;item_title:string;message:string;status:keyof typeof statuses;created_at:string};
+type Report = {author_kind:'member'|'guest'|null;author_name:string|null;id:string;category:keyof typeof categories;section:keyof typeof areas;item_id:string|null;item_title:string;message:string;status:keyof typeof statuses;created_at:string};
 export function ReportInbox({edit}:{edit:(section:ImageSection,id:string)=>void}) {
   const [pages,setPages] = useState<string[]>(['']);
   const [revision,setRevision] = useState(0);
@@ -70,6 +71,7 @@ export function ReportInbox({edit}:{edit:(section:ImageSection,id:string)=>void}
     {state==='loading'?<p role="status">불러오는 중입니다.</p>:state==='error'?<p role="alert">문의 목록을 불러오지 못했습니다.</p>:<>
     {!rows.length && <p>접수된 문의가 없습니다.</p>}
     {rows.map(r=><article className="support-ticket" key={r.id}><h3>#{r.id} · {categories[r.category]}</h3>
+      <p>작성자 · {r.author_kind ? (r.author_kind==='member'?'회원':'비회원')+' · '+r.author_name : '작성자 기록 없음'}</p>
       <small>{new Date(r.created_at).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'})} (KST) · {areas[r.section]}</small>
       {r.item_title && <p><strong>{r.item_title}</strong></p>}<p className="report-body">{r.message}</p>
       <label>처리 상태 <select value={r.status} disabled={!!saving} onChange={e=>void update(r.id,e.target.value as Report['status'])}>

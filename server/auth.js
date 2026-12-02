@@ -109,6 +109,13 @@ export function mountAuth(app) {
     res.locals.member = session.user.id;
     next();
   };
+  app.get('/api/me/profile', requireMember, async (_req,res) => {
+    const { rows } = await pool.query(`select u.name,u.email,
+      exists(select 1 from game_auth.account a where a."userId"=u.id and a."providerId"='credential') as password
+      from game_auth."user" u where u.id=$1`,[res.locals.member]);
+    if (!rows.length) return res.sendStatus(404);
+    res.json(rows[0]);
+  });
   const applyEdits = mountAdmin(app, pool, requireMember, req => auth.api.getSession({ headers: fromNodeHeaders(req.headers) }));
   app.use([preferences, esportsPreferences], requireMember);
   app.get(preferences, async (_req, res) => {

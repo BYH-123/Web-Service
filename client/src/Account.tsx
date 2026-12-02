@@ -12,7 +12,7 @@ async function authRequest(path: string, body?: object) {
   return res.json();
 }
 
-export function Account({ onMember }: { onMember: (id: string | null) => void }) {
+export function Account({ onMember, displayName }: { displayName?:string; onMember: (id: string | null) => void }) {
   const [session, setSession] = useState<{ user: Member; session: { expiresAt: string } } | null>(null);
   const user = session?.user;
   useEffect(() => onMember(user?.id ?? null), [user?.id, onMember]);
@@ -97,7 +97,7 @@ export function Account({ onMember }: { onMember: (id: string | null) => void })
   }
 
   return <section aria-label="회원 계정" className="account">
-    {user ? <><strong>{user.name}님</strong> <button disabled={busy} onClick={logout}>로그아웃</button></>
+    {user ? <><strong>{displayName ?? user.name}님</strong> <button disabled={busy} onClick={logout}>로그아웃</button></>
       : <button disabled={busy} aria-haspopup="dialog" onClick={() => setMode('login')}>로그인</button>}
     {open && <dialog ref={dialog} className="auth-modal" aria-labelledby="auth-title"
       onCancel={event => { event.preventDefault(); if (!busy) dismiss(); }}>
