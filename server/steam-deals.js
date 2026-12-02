@@ -59,6 +59,27 @@ async function fetchCatalog() {
     if (start + pageSize >= Number(payload.total_count)) break;
   }
 
+  // Featured specials include an expiration timestamp for some search results.
+  if (deals.size) {
+    try {
+      const response = await fetch('https://store.steampowered.com/api/featuredcategories/?cc=KR&l=koreana',
+        { signal: AbortSignal.timeout(3500) });
+      if (response.ok) {
+        const catalog = await response.json();
+        for (const offer of catalog.specials?.items ?? []) {
+          const deal = deals.get(String(offer.id));
+          const end = offer.discount_expiration * 1000;
+          if (offer.type === 0 && deal && offer.currency === 'KRW' &&
+              offer.discount_percent === deal.discount_percent && offer.final_price === deal.sale_price * 100 &&
+              Number.isSafeInteger(end) && end > Date.now() && end <= 8640000000000000) {
+            deal.ends_at = new Date(end).toISOString();
+          }
+        }
+      }
+    } catch {
+      // Keep the price catalog when Steam does not provide sale timing.
+    }
+  }
   return [...deals.values()];
 }
 

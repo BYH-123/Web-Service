@@ -186,9 +186,9 @@ export function Deals() {
                       {deal.discount_percent !== null && <b className="discount">−{deal.discount_percent}%</b>}
                     </p>
                     {deal.price_note && <p>{deal.price_note}</p>}
-                    <p>{deal.ends_at
-                      ? <>종료 <time dateTime={deal.ends_at}>{dateTime.format(new Date(deal.ends_at))}</time> (KST)</>
-                      : '종료 시각 미확인'}</p>
+                    <p><strong>프로모션 종료</strong> · {deal.ends_at
+                      ? <><time dateTime={deal.ends_at}>{dateTime.format(new Date(deal.ends_at))}</time> (한국 시간)</>
+                      : <a href={deal.product_url} target="_blank" rel="noopener noreferrer">스토어에서 종료 시각 확인 ↗</a>}</p>
                     <p>{deal.checked_at
                       ? <>가격 확인 <time dateTime={deal.checked_at}>{dateTime.format(new Date(deal.checked_at))}</time> (KST)</>
                       : '가격 확인 시각 미기록'}</p>
