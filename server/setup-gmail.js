@@ -4,10 +4,20 @@ import {readFile,appendFile} from 'node:fs/promises';
 import {randomBytes,createHash} from 'node:crypto';
 
 async function setup() {
-  const [file,sender] = process.argv.slice(2);
-  if (!file || !/^[a-z0-9._+-]+@gmail\.com$/i.test(sender || '')) throw Error('사용법: node setup-gmail.js "다운로드한 JSON 경로" 발신계정@gmail.com');
-  const {installed} = JSON.parse(await readFile(file,'utf8'));
-  if (!installed?.client_id || !installed.client_secret) throw Error('데스크톱 앱 유형의 OAuth 클라이언트 JSON을 선택하세요.');
+  const check = process.argv[2] === '--check';
+  const [file,sender] = process.argv.slice(check ? 3 : 2);
+  if (!file || (!check && !/^[a-z0-9._+-]+@gmail\.com$/i.test(sender || ''))) throw Error('사용법: node setup-gmail.js "다운로드한 JSON 경로" 발신계정@gmail.com');
+  const raw = await readFile(file,'utf8');
+  let json;
+  try { json = JSON.parse(raw.replace(/^\uFEFF/,'')); }
+  catch { throw Error('파일을 JSON으로 읽을 수 없습니다. 다운로드한 원본 파일을 선택하세요.'); }
+  if (json?.web) throw Error('웹 애플리케이션용 JSON입니다. 클라이언트 목록에서 유형이 데스크톱 앱인 항목의 JSON을 다운로드하세요.');
+  if (json?.type === 'service_account') throw Error('서비스 계정 키입니다. Gmail 발신에는 데스크톱 앱 OAuth 클라이언트 JSON을 선택하세요.');
+  const installed = json?.installed;
+  if (!installed) throw Error('선택한 JSON에 데스크톱 앱 설정(installed)이 없습니다. 다운로드한 OAuth 클라이언트 파일 경로를 확인하세요.');
+  const missing = ['client_id','client_secret'].filter(key=>typeof installed[key] !== 'string' || !installed[key].trim());
+  if (missing.length) throw Error('데스크톱 앱 JSON이지만 '+missing.join(', ')+' 항목이 비어 있습니다. 비밀값이 포함된 원본 JSON을 사용하세요.');
+  if (check) {console.log('데스크톱 앱 JSON 확인 완료. 발신 계정 승인에 사용할 수 있습니다.');return;}
   const state = randomBytes(32).toString('base64url');
   const verifier = randomBytes(48).toString('base64url');
   const server = http.createServer();
