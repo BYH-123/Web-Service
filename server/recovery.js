@@ -9,7 +9,15 @@ export function configureRecovery(app, pool, env, baseURL) {
       body: JSON.stringify({ from:env.RECOVERY_EMAIL_FROM, to:[to], subject, text }),
       signal: AbortSignal.timeout(10000),
     });
-    if (!response.ok) throw new Error('Mail service returned ' + response.status);
+    if (!response.ok) {
+      const body = await response.json().catch(()=>null);
+      const message = typeof body?.message === 'string' ? body.message : '';
+      const code = /^[a-z_]{1,64}$/.test(body?.name) ? body.name : 'unknown';
+      const hint = /only send testing emails/i.test(message) ? '테스트 수신 주소가 Resend 계정 이메일과 다릅니다.'
+        : /domain.*not verified/i.test(message) ? '발신 도메인 인증을 확인하세요.'
+        : 'Resend Logs에서 같은 시각의 요청을 확인하세요.';
+      console.error(`계정 복구 메일 발송 거절 (Resend HTTP ${response.status}, ${code}): ${hint}`);
+    }
   }
   const until = new Map();
   const windowMs = 15 * 60 * 1000;
@@ -45,7 +53,7 @@ export function configureRecovery(app, pool, env, baseURL) {
     }
     res.json({status:true});
   });
-  function logFailure() { console.error('계정 복구 메일 전송 실패: 발신 도메인과 메일 서비스 설정을 확인하세요.'); }
+  function logFailure() { console.error('계정 복구 메일 전송 실패: DB 연결, 메일 서비스 연결 또는 시간 초과를 확인하세요.'); }
   return {
     resetPasswordTokenExpiresIn: 15*60, revokeSessionsOnPasswordReset:true,
     ...(enabled && {sendResetPassword: ({user,token})=>{
