@@ -27,3 +27,7 @@ dialog.auth-modal {
 .auth-provider.naver { color: white; background: #03a84e; }
 .auth-modal .auth-switch { display: block; margin: 12px auto 0; border: 0; color: var(--accent); background: transparent; text-decoration: underline; }
 .auth-modal [role=status] { margin: 0; color: #ffb4a9; }
+
+
+.auth-recovery { display:flex; justify-content:center; flex-wrap:wrap; gap:.75rem; }
+.auth-recovery button { background:transparent; border:0; text-decoration:underline; }

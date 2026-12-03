@@ -1,6 +1,7 @@
 import { betterAuth } from 'better-auth';
 import { fromNodeHeaders, toNodeHandler } from 'better-auth/node';
 import express from 'express';
+import { configureRecovery } from './recovery.js';
 import pg from 'pg';
 import { mountAdmin } from './admin-content.js';
 
@@ -96,7 +97,7 @@ export function mountAuth(app) {
       },
     },
     advanced: { ipAddress: { ipAddressHeaders: ['x-game-client-ip'] } },
-    emailAndPassword: { enabled: true, minPasswordLength: 12, maxPasswordLength: 128 },
+    emailAndPassword: { enabled: true, minPasswordLength: 12, maxPasswordLength: 128, ...configureRecovery(app, pool, env, baseURL) },
     account: { accountLinking: { enabled: false } },
     rateLimit: { enabled: true },
     socialProviders,
