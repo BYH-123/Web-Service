@@ -107,4 +107,17 @@ NAVER_CLIENT_SECRET=<네이버 클라이언트 시크릿>
 
 ## 계정 복구 메일
 
-서버 환경에 `RESEND_API_KEY`와 `RECOVERY_EMAIL_FROM`(Resend에서 인증한 도메인의 발신 주소)을 설정하고 서버를 재시작합니다. `BETTER_AUTH_URL`에는 사용자가 접속할 웹사이트 주소를 설정합니다. 로그인 창에서 아이디 찾기와 비밀번호 찾기를 이용할 수 있습니다. 아이디 찾기는 닉네임과 메일 도메인에 해당하는 계정이 하나일 때 가입 메일함으로 로그인 방식을 안내합니다. 이메일 가입 계정의 비밀번호 재설정 링크는 15분간 유효하며 변경하면 기존 세션을 해제합니다.
+### Gmail API (개인 도메인 없이 운영)
+
+1. Google Cloud Console의 프로젝트에서 Gmail API를 사용 설정합니다. Google Auth Platform에서 브랜딩과 대상(개인 Gmail은 External)을 설정하고 데이터 액세스에 `https://www.googleapis.com/auth/gmail.send`를 추가합니다. Testing 단계에서는 발신 Gmail을 테스트 사용자에 추가합니다. 실제 운영에는 게시 상태와 Google의 검증 요구사항을 확인하세요. External/Testing에서 이 권한으로 받은 갱신 토큰은 일반적으로 7일 후 만료되므로 운영 상태에서 다시 승인합니다.
+2. Clients에서 **데스크톱 앱** OAuth 클라이언트를 생성하고 JSON 파일을 다운로드합니다. 기존 소셜 로그인용 웹 클라이언트와 별도로 생성합니다. JSON은 다운로드 폴더에 보관합니다.
+3. 내 PC의 `server` 폴더에서 아래 명령을 실행합니다. 경로와 이메일을 실제 값으로 바꾼 뒤 출력된 주소를 같은 PC의 브라우저에서 열고 발신 Gmail로 메일 보내기를 승인합니다.
+
+   ```powershell
+   node setup-gmail.js "$env:USERPROFILE\Downloads\gmail-client.json" 운영용아이디@gmail.com
+   ```
+
+4. 도구가 `server/.env` 끝에 기록한 `RECOVERY_MAIL_PROVIDER=gmail`, `GMAIL_SENDER`, `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`을 배포 서버의 비공개 환경변수에도 설정합니다. 토큰과 JSON을 Git에 올리지 마세요. `BETTER_AUTH_URL`을 회원이 접속하는 공개 HTTPS 사이트 주소로 설정하고 서버를 재시작하거나 재배포합니다.
+5. GameInfo 이메일 가입 계정에서 비밀번호 찾기를 요청하고 수신함의 링크를 확인합니다. 링크는 15분간 유효하며 비밀번호 변경 시 기존 로그인 세션을 해제합니다. 아이디 찾기는 가입 닉네임과 메일 도메인이 일치하는 계정이 하나이면 해당 메일함으로 안내합니다.
+
+기존 Resend 설정도 지원합니다. `RECOVERY_MAIL_PROVIDER=resend`(기본값), `RESEND_API_KEY`, `RECOVERY_EMAIL_FROM`으로 설정합니다.

@@ -1,8 +1,11 @@
+import { gmailConfigured, createGmailSender } from './gmail-recovery.js';
 import express from 'express';
 
 export function configureRecovery(app, pool, env, baseURL) {
-  const enabled = Boolean(env.RESEND_API_KEY && env.RECOVERY_EMAIL_FROM);
-  async function send(to, subject, text) {
+  const provider = env.RECOVERY_MAIL_PROVIDER || 'resend';
+  const enabled = provider === 'gmail' ? gmailConfigured(env) : provider === 'resend' && Boolean(env.RESEND_API_KEY && env.RECOVERY_EMAIL_FROM);
+  const send = provider === 'gmail' ? createGmailSender(env) : sendResend;
+  async function sendResend(to, subject, text) {
     const response = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + env.RESEND_API_KEY, 'Content-Type': 'application/json' },
