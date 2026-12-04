@@ -25,12 +25,20 @@ export function createGmailSender(env) {
     pending ??= refresh().finally(()=>{pending=undefined;});
     return pending;
   }
-  return async function send(to,subject,text) {
+  return async function send(to,subject,text,html) {
     if (!mailbox.test(to) || !mailbox.test(env.GMAIL_SENDER)) throw new Error('Invalid mailbox');
-    const body = Buffer.from(text).toString('base64').match(/.{1,76}/g)?.join('\r\n') ?? '';
+    const part = (type, content) => [
+      'Content-Type: '+type+'; charset=UTF-8', 'Content-Transfer-Encoding: base64', '',
+      Buffer.from(content).toString('base64').match(/.{1,76}/g)?.join('\r\n') ?? ''
+    ].join('\r\n');
+    const boundary = 'gameinfo-alternative';
+    const body = html ? [
+      'Content-Type: multipart/alternative; boundary="'+boundary+'"', '',
+      '--'+boundary, part('text/plain',text), '--'+boundary, part('text/html',html), '--'+boundary+'--'
+    ].join('\r\n') : part('text/plain',text);
     const raw = Buffer.from([`From: GameInfo <${env.GMAIL_SENDER}>`,`To: ${to}`,
       `Subject: =?UTF-8?B?${Buffer.from(subject).toString('base64')}?=`,
-      'MIME-Version: 1.0','Content-Type: text/plain; charset=UTF-8','Content-Transfer-Encoding: base64','',body].join('\r\n')).toString('base64url');
+      'MIME-Version: 1.0',body].join('\r\n')).toString('base64url');
     for (let attempt=0;attempt<2;attempt++) {
       const credential = await access();
       const response = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send',{

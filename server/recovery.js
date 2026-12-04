@@ -5,11 +5,11 @@ export function configureRecovery(app, pool, env, baseURL) {
   const provider = env.RECOVERY_MAIL_PROVIDER || 'resend';
   const enabled = provider === 'gmail' ? gmailConfigured(env) : provider === 'resend' && Boolean(env.RESEND_API_KEY && env.RECOVERY_EMAIL_FROM);
   const send = provider === 'gmail' ? createGmailSender(env) : sendResend;
-  async function sendResend(to, subject, text) {
+  async function sendResend(to, subject, text, html) {
     const response = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + env.RESEND_API_KEY, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ from:env.RECOVERY_EMAIL_FROM, to:[to], subject, text }),
+      body: JSON.stringify({ from:env.RECOVERY_EMAIL_FROM, to:[to], subject, text, html }),
       signal: AbortSignal.timeout(10000),
     });
     if (!response.ok) {
@@ -66,7 +66,17 @@ export function configureRecovery(app, pool, env, baseURL) {
         if (!rowCount) return;
         const link = new URL('/',baseURL);
         link.hash = new URLSearchParams({resetPassword:token}).toString();
-        return send(user.email,'[GameInfo] 비밀번호 재설정',`15분 안에 아래 링크를 열어 새 비밀번호를 설정해 주세요.\n${link.href}\n본인이 요청하지 않았다면 이 메일을 무시해 주세요.`);
+        const href = link.href.replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;');
+        const html = `<div lang="ko" style="background:#090f1e;padding:24px 12px;font-family:Arial,sans-serif">
+          <div style="max-width:460px;margin:auto;padding:28px;background:#172237;border:1px solid #34465d;border-radius:12px;color:#eef5ff">
+            <strong style="font-size:24px;color:#ffffff">Game<span style="color:#22e1ef">Info</span></strong>
+            <h1 style="font-size:22px;margin:24px 0 12px">비밀번호 재설정</h1>
+            <p style="line-height:1.6">아래 버튼을 눌러 GameInfo에서 새 비밀번호를 설정해 주세요. 링크는 15분 동안 유효해요.</p>
+            <a href="${href}" style="display:inline-block;background:#22e1ef;color:#091321;padding:14px 24px;border-radius:6px;text-decoration:none;font-weight:bold">새 비밀번호 설정하기</a>
+            <p style="margin-top:24px;font-size:13px;color:#c1ccda">버튼이 보이지 않으면 <a style="color:#22e1ef" href="${href}">재설정 페이지 열기</a>를 눌러 주세요.</p>
+            <p style="font-size:13px;color:#c1ccda">직접 요청하지 않았다면 이 메일을 무시해 주세요.</p>
+          </div></div>`;
+        return send(user.email,'[GameInfo] 비밀번호 재설정',`15분 안에 아래 링크를 열어 새 비밀번호를 설정해 주세요.\n${link.href}\n본인이 요청하지 않았다면 이 메일을 무시해 주세요.`,html);
       }).catch(logFailure);
     }}),
   };
