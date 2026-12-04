@@ -17,9 +17,9 @@ export function Account({ onMember, displayName }: { displayName?:string; onMemb
   const user = session?.user;
   useEffect(() => onMember(user?.id ?? null), [user?.id, onMember]);
   const [token,setToken] = useState(()=>new URLSearchParams(location.hash.slice(1)).get('resetPassword') ?? '');
-  const [mode, setMode] = useState<'closed'|'login'|'signup'|'find'|'forgot'|'reset'>(token?'reset':'closed');
+  const [mode, setMode] = useState<'closed'|'login'|'signup'|'find'|'forgot'|'reset'>(token?'reset':location.hash==='#login'?'login':'closed');
   useEffect(()=>{
-    if (token) history.replaceState(history.state,'',location.pathname+location.search);
+    if (token || location.hash === '#login') history.replaceState(history.state,'',location.pathname+location.search);
   },[token]);
   const recovery = mode==='find' || mode==='forgot' || mode==='reset';
   function switchMode(next:typeof mode) { setMessage(''); setMode(next); }
