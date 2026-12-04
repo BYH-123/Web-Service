@@ -145,7 +145,7 @@ export function Account({ onMember, displayName }: { displayName?:string; onMemb
             <label>가입 닉네임<input name="name" autoComplete="nickname" maxLength={60} required autoFocus /></label>
             <label>메일 도메인<input name="domain" placeholder="예: naver.com" maxLength={253} required /></label>
           </>}
-          {mode==='forgot' && <><p>이메일로 가입한 계정의 비밀번호를 재설정할 수 있어요. 구글·네이버 계정은 해당 서비스에서 복구해 주세요.</p>
+          {mode==='forgot' && <><p>이메일로 가입한 계정의 비밀번호를 재설정할 수 있어요.</p>
             <label>가입 이메일<input type="email" name="email" autoComplete="email" required autoFocus /></label></>}
           {mode==='reset' && <>{[['password','새 비밀번호'],['confirm','새 비밀번호 확인']].map(([name,label])=>
             <label key={name}>{label}<input name={name} type="password" minLength={12} maxLength={128} autoComplete="new-password" required /></label>)}<small>12자 이상 입력해 주세요.</small></>}
