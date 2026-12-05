@@ -9,6 +9,7 @@ const sessionSeconds = 60 * 60;
 const esportsPreferences = '/api/me/esports';
 const esportsGames = ['CS2', '리그 오브 레전드', '발로란트', '배틀그라운드'];
 const selectableEsportsGames = [...esportsGames, '오버워치', '이터널 리턴', '도타 2', '로켓 리그'];
+const interestLimit = 10;
 const broadcastUrl = /^https:\/\/www\.youtube\.com\/watch\?v=[\w-]{11}$/i;
 const youtubeChannelPath = /^\/(?:@(?:[\w.-]|%[\da-f]{2})+|(?:channel|c|user)\/[\w.-]+)(?:\/(?:live|streams))?$/i;
 
@@ -163,7 +164,7 @@ export function mountAuth(app) {
   });
   app.put(esportsPreferences + '/selection', express.json({ limit: '8kb' }), async (req, res) => {
     const { selectedGames } = req.body ?? {};
-    if (!Array.isArray(selectedGames) || selectedGames.length > 3 ||
+    if (!Array.isArray(selectedGames) || selectedGames.length > interestLimit ||
         selectedGames.some(game => typeof game !== 'string') || new Set(selectedGames).size !== selectedGames.length) {
       return res.sendStatus(400);
     }
@@ -184,29 +185,33 @@ export function mountAuth(app) {
   });
   app.post(esportsPreferences + '/games', express.json({ limit: '2kb' }), async (req, res) => {
     const { name, url } = req.body ?? {};
-    const parsed = typeof url === 'string' && url.length <= 500 ? URL.parse(url) : null;
-    if (typeof name !== 'string' || !name.trim() || name.length > 80 ||
-        !parsed || parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port ||
-        !(broadcastUrl.test(parsed.href) || (parsed.hostname === 'www.youtube.com' &&
-          !parsed.search && !parsed.hash && youtubeChannelPath.test(parsed.pathname)))) return res.sendStatus(400);
+    if (typeof name !== 'string' || !name.trim() || name.length > 80) return res.sendStatus(400);
+    let watchUrl = null;
+    if (url != null && url !== '') {
+      const parsed = typeof url === 'string' && url.length <= 500 ? URL.parse(url) : null;
+      if (!parsed || parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port ||
+          !(broadcastUrl.test(parsed.href) || (parsed.hostname === 'www.youtube.com' &&
+            !parsed.search && !parsed.hash && youtubeChannelPath.test(parsed.pathname)))) return res.sendStatus(400);
+      watchUrl = parsed.href;
+    }
     const startsAt = req.body.starts_at;
     if (startsAt !== undefined && (typeof startsAt !== 'string' || !Number.isFinite(Date.parse(startsAt)) ||
         new Date(startsAt).toISOString() !== startsAt)) return res.sendStatus(400);
-    const game = { name: name.trim(), url: parsed.href, starts_at: startsAt ?? new Date().toISOString() };
+    const game = { name: name.trim(), url: watchUrl, starts_at: startsAt ?? new Date().toISOString() };
     const key = game.name.normalize('NFKC').toLowerCase();
     const result = await pool.query(`insert into game_auth.esports_preferences as p (user_id, settings)
       values ($1, jsonb_build_object('customGames', jsonb_build_object($2::text, $3::jsonb),
         'selectedGames', case when $4 then jsonb_build_array('custom:' || $2) else '[]'::jsonb end))
       on conflict (user_id) do update set settings = jsonb_set(p.settings, '{customGames}',
         coalesce(p.settings->'customGames', '{}'::jsonb) || (excluded.settings->'customGames')) ||
-        case when $4 and jsonb_array_length(coalesce(p.settings->'selectedGames', p.settings->'games', '[]')) < 3
+        case when $4 and jsonb_array_length(coalesce(p.settings->'selectedGames', p.settings->'games', '[]')) < $5
           and not (coalesce(p.settings->'selectedGames', p.settings->'games', '[]') ? ('custom:' || $2))
           then jsonb_build_object('selectedGames', coalesce(p.settings->'selectedGames', p.settings->'games', '[]') || jsonb_build_array('custom:' || $2))
           else '{}'::jsonb end
       where not coalesce(p.settings->'customGames', '{}'::jsonb) ? $2
          or lower(p.settings->'customGames'->$2->>'url') like 'https://chzzk.naver.com/%'
       returning settings`,
-    [res.locals.member, key, JSON.stringify(game), req.body.selectIfRoom === true]);
+    [res.locals.member, key, JSON.stringify(game), req.body.selectIfRoom === true, interestLimit]);
     if (!result.rowCount) return res.sendStatus(409);
     const settings = visiblePreferences(result.rows[0].settings);
     res.json(req.body.selectIfRoom === true ? settings : settings.customGames);

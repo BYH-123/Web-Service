@@ -220,7 +220,7 @@ function Broadcast({ title, sources, eventUrl }: { title: string; sources: Broad
   </>;
 }
 
-type CustomGame = { name: string; url: string; starts_at?: string };
+type CustomGame = { name: string; url?: string | null; starts_at?: string };
 type Settings = {
   games?: string[];
   selectedGames?: string[];
@@ -232,7 +232,7 @@ type Schedule = { matches: EsportsEvent[]; scheduleAvailable: boolean; liveAvail
 
 const games = ['CS2', '리그 오브 레전드', '발로란트', '배틀그라운드', '오버워치', '이터널 리턴', '도타 2', '로켓 리그'];
 const guestGames = ['리그 오브 레전드', '발로란트', '배틀그라운드'];
-const interestLimit = 3;
+const interestLimit = 10;
 const officialChannels: Record<string, string> = {
   '배틀그라운드': 'https://www.youtube.com/@pubgesportskr/live',
   '리그 오브 레전드': 'https://www.youtube.com/@lolesports/streams',
@@ -423,10 +423,15 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
     setAddError('');
     const fields = new FormData(event.currentTarget);
     const name = String(fields.get('gameName') ?? '').trim();
-    const source = broadcastSource(String(fields.get('gameUrl') ?? '').trim());
+    const url = String(fields.get('gameUrl') ?? '').trim();
+    const source = broadcastSource(url);
     const key = gameKey(name);
-    if (!key || !source || source.url.length > 500) {
-      setAddError('게임 이름과 YouTube의 영상·방송·채널 주소를 입력해 주세요.');
+    if (!key) {
+      setAddError('게임 이름을 입력해 주세요.');
+      return;
+    }
+    if (url && (!source || source.url.length > 500)) {
+      setAddError('YouTube의 영상·방송·채널 주소를 입력해 주세요.');
       return;
     }
     if (Object.hasOwn(customGames, key) || games.some(game => gameKey(game) === key)) {
@@ -438,7 +443,7 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
       setAddError('경기 시작 일시를 확인해 주세요.');
       return;
     }
-    const newGame = { name, url: source.url, starts_at: startsAt.toISOString(), selectIfRoom: true };
+    const newGame = { name, url: source?.url ?? null, starts_at: startsAt.toISOString(), selectIfRoom: true };
     setSaving(true);
     try {
       const response = await fetch('/api/me/esports/games', {
@@ -477,10 +482,10 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
       ? gameKey(match.game) === gameKey(registered.name)
       : match.game === id);
     listedMatches.push(...matching.map(match => registered
-      ? { ...match, watch_url: match.watch_url ?? registered.url } : match));
+      ? { ...match, watch_url: match.watch_url ?? registered.url ?? null } : match));
     if (registered?.starts_at && !matching.some(match => Date.parse(match.starts_at) === Date.parse(registered.starts_at!))) {
       listedMatches.push({ slug: id, title: registered.name, game: registered.name, kind: 'match',
-        starts_at: registered.starts_at, watch_url: registered.url, event_url: null,
+        starts_at: registered.starts_at, watch_url: registered.url ?? null, event_url: null,
         broadcast_available: now >= Date.parse(registered.starts_at) - broadcastLeadMs &&
           Date.parse(registered.starts_at) >= dayStart });
     }
@@ -501,7 +506,7 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
       || today.find(event => Date.parse(event.starts_at) >= now) || events[0]) : undefined;
   const fallback = selectedGame && Object.hasOwn(officialChannels, selectedGame)
     ? broadcastSource(officialChannels[selectedGame]) : null;
-  const customSource = custom ? broadcastSource(custom.url) : null;
+  const customSource = broadcastSource(custom?.url ?? null);
 
   return (
     <>
@@ -516,7 +521,7 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
           setSelectionError('');
         }}>관심 종목 선택</button>}
       </div>
-      {member && settings && !savedGames.length && draft === null && <p>대회와 방송을 볼 관심 종목을 최대 3개 선택해 주세요.</p>}
+      {member && settings && !savedGames.length && draft === null && <p>대회와 방송을 볼 관심 종목을 최대 {interestLimit}개 선택해 주세요.</p>}
       {settingsError && <p role="alert">관심 종목을 불러오지 못했습니다.{' '}
         <button type="button" onClick={() => setSettingsAttempt(current => current + 1)}>다시 시도</button></p>}
       {draft !== null && (
@@ -551,9 +556,8 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
           <label>게임 이름 <input name="gameName" required maxLength={80} disabled={saving} /></label>
           <label>경기 시작 일시 (한국 시간) <input name="startsAt" type="datetime-local" required disabled={saving}
             defaultValue={new Date(Date.now() + koreaOffsetMs).toISOString().slice(0, 16)} /></label>
-          <label>방송 주소 <input name="gameUrl" type="url" required maxLength={500} disabled={saving}
-            placeholder="https://…" aria-describedby="esports-url-help" /></label>
-          <p id="esports-url-help">YouTube 주소를 입력하세요.</p>
+          <label>YouTube 방송 주소 (선택) <input name="gameUrl" type="url" maxLength={500} disabled={saving}
+            placeholder="https://…" /></label>
           {addError && <p role="alert">{addError}</p>}
           <div className="deal-controls">
             <button type="submit" disabled={saving}>추가</button>
