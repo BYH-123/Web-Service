@@ -211,6 +211,7 @@ function Home({member}:{member:string|null}) {
   return (
     <div className="dashboard">
       <section id="upcoming" className="upcoming"><h2>출시 예정 게임</h2>
+      {member && <small>추천 목록 아래의 ‘내가 기대하는 출시 예정 게임’에서 관심작을 등록할 수 있어요.</small>}
       {list.status === 'loading' && <p role="status">게임 목록을 불러오는 중입니다.</p>}
       {list.status === 'error' && (
         <div>
