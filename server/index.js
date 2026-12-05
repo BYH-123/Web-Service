@@ -1,5 +1,5 @@
 import { createUpcomingCatalog } from './upcoming-catalog.js';
-import { getExtraStoreDeals } from './extra-store-deals.js';
+import { getExtraStoreDeals, startStoreRefresh } from './extra-store-deals.js';
 import { getMicrosoftDeals } from './microsoft-deals.js';
 import { addEsportsBroadcastFallback, createTodayMatches } from './esports-today.js';
 import { createGameNewsCache } from './game-news.js';
@@ -64,7 +64,7 @@ app.get('/api/upcoming-games', async (_request, response) => {
   })));
 });
 
-const dealStores = ['steam', 'epic', 'microsoft'];
+const dealStores = ['steam', 'ea', 'ubisoft', 'microsoft'];
 
 app.get('/api/deals', async (request, response) => {
   response.set('Cache-Control', 'no-store');
@@ -73,27 +73,31 @@ app.get('/api/deals', async (request, response) => {
     return response.status(400).json({ error: '지원하지 않는 스토어입니다.' });
   }
 
-  const query = supabase.from('game_deals')
-    .select('store,product_id,title,offer_type,original_price,sale_price,discount_percent,ends_at,checked_at,product_url')
-    .order('discount_percent', { ascending: false, nullsFirst: false })
-    .order('title', { ascending: true })
-    .order('store', { ascending: true })
-    .order('product_id', { ascending: true })
-    .order('offer_type', { ascending: true });
+  if (request.query.catalog !== '1') {
+    const query = supabase.from('game_deals')
+      .select('store,product_id,title,offer_type,original_price,sale_price,discount_percent,ends_at,checked_at,product_url')
+      .order('discount_percent', { ascending: false, nullsFirst: false })
+      .order('title', { ascending: true })
+      .order('store', { ascending: true })
+      .order('product_id', { ascending: true })
+      .order('offer_type', { ascending: true });
 
-  const { data, error } = await (store ? query.eq('store', store) : query.in('store', dealStores));
+    const { data, error } = await (store ? query.eq('store', store) : query.in('store', dealStores));
 
-  if (error) {
-    console.error('Deals query failed:', error.message);
-    return response.status(502).json({ error: '할인 목록을 불러오지 못했습니다.' });
+    if (error) {
+      console.error('Deals query failed:', error.message);
+      return response.status(502).json({ error: '할인 목록을 불러오지 못했습니다.' });
+    }
+
+    return response.json(await applyEdits('deals', data));
+
   }
-
-  if (request.query.catalog !== '1') return response.json(await applyEdits('deals', data));
 
   const sources = {
     steam: getSteamDeals,
     microsoft: getMicrosoftDeals,
-    epic: () => getExtraStoreDeals('epic'),
+    ea: () => getExtraStoreDeals('ea'),
+    ubisoft: () => getExtraStoreDeals('ubisoft'),
   };
   const stores = store ? [store] : Object.keys(sources);
   const results = await Promise.allSettled(stores.map((key) => sources[key]()));
@@ -112,12 +116,8 @@ app.get('/api/deals', async (request, response) => {
     }
   }
 
-  const liveKeys = new Set(liveDeals.map((entry) => JSON.stringify([entry.store, entry.product_id, entry.offer_type])));
-  const otherDeals = data.filter((entry) =>
-    entry.store !== 'steam' && entry.store !== 'microsoft' &&
-    !liveKeys.has(JSON.stringify([entry.store, entry.product_id, entry.offer_type])));
   return response.json({
-    deals: await applyEdits('deals', [...liveDeals, ...otherDeals]),
+    deals: await applyEdits('deals', liveDeals),
     steamUnavailable: unavailableStores.includes('steam'),
     microsoftUnavailable: unavailableStores.includes('microsoft'),
     unavailableStores,
@@ -172,6 +172,7 @@ app.get('/api/esports-events', async (request, response) => {
 
 app.listen(Number(PORT), () => {
   console.log(`API listening on http://localhost:${PORT}`);
+  startStoreRefresh();
   gameNews.start();
   todayMatches.startDailySchedule();
   const refresh = () => dailyCatalog().catch(error => console.warn('Upcoming sync failed:', error.message));

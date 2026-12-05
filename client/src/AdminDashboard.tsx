@@ -57,6 +57,7 @@ function Manager({section,targetId}:{section:Section;targetId:string}) {
   const [offset,setOffset] = useState(0);
   const [revision,setRevision] = useState(0);
   const [rows,setRows] = useState<Row[]>([]);
+  const [unavailable,setUnavailable] = useState<string[]>([]);
   const [members,setMembers] = useState<Member[]>([]);
   const [more,setMore] = useState(false);
   const [status,setStatus] = useState('loading');
@@ -76,7 +77,12 @@ function Manager({section,targetId}:{section:Section;targetId:string}) {
         if (section === 'esports') {
           const [featured,schedule] = await Promise.all([read('/api/esports-events'),read('/api/esports-events?today=1&schedule=1')]);
           result = [...featured,...schedule.matches];
-        } else if (section === 'deals') result = (await read('/api/deals?catalog=1')).deals;
+        } else if (section === 'deals') {
+          const data = await read('/api/deals?catalog=1');
+          if (controller.signal.aborted) return;
+          result = data.deals;
+          setUnavailable(data.unavailableStores ?? []);
+        }
         else result = await read(section === 'news'?'/api/news':'/api/upcoming-games');
         if (controller.signal.aborted) return;
         setRows(result);
@@ -86,8 +92,8 @@ function Manager({section,targetId}:{section:Section;targetId:string}) {
     load().catch(()=>{if (!controller.signal.aborted) setStatus('error');});
     return ()=>controller.abort();
   },[section,query,offset,revision]);
-  const storeNames: Record<string,string> = {steam:'Steam', epic:'Epic Games Store', microsoft:'Microsoft Store', ea:'EA', battle_net:'Battle.net', ubisoft:'Ubisoft'};
-  const storeKeys = [...new Set(['steam','epic','microsoft', ...rows.map(row=>row.store).filter((key): key is string=>typeof key==='string' && !!key)])];
+  const storeNames: Record<string,string> = {steam:'Steam', microsoft:'Microsoft Store', ea:'EA', battle_net:'Battle.net', ubisoft:'Ubisoft'};
+  const storeKeys = [...new Set(['steam','ea','ubisoft','microsoft', ...rows.map(row=>row.store).filter((key): key is string=>typeof key==='string' && !!key)])];
   const storeRows = section==='deals' && store ? rows.filter(row=>row.store===store) : rows;
   const visible = storeRows.filter(r=>[r.title,r.game,r.store,r.source_name].some(v=>String(v??'').toLowerCase().includes(text.trim().toLowerCase())));
   const selectedMember = members.find(u=>u.id===selected) ?? members[0];
@@ -110,7 +116,7 @@ function Manager({section,targetId}:{section:Section;targetId:string}) {
         {(offset>0 || more) && <div className="admin-tabs"><button disabled={!offset} onClick={()=>setOffset(offset-30)}>이전</button>
         <span>{Math.floor(offset/30)+1}페이지</span><button disabled={!more} onClick={()=>setOffset(offset+30)}>다음</button></div>}
       </> : <>
-        {targetId && selected===targetId && !selectedRow && <p role="status">신고된 카드가 현재 목록에 없습니다.</p>}{!visible.length && <p>표시할 항목이 없습니다.</p>}
+        {targetId && selected===targetId && !selectedRow && <p role="status">신고된 카드가 현재 목록에 없습니다.</p>}{!visible.length && <p>{section==='deals' && (store==='ea' || store==='ubisoft') && !text.trim() ? (unavailable.includes(store) ? '스토어 할인 목록을 가져오지 못했습니다.' : '현재 할인 중인 게임이 없습니다.') : '표시할 항목이 없습니다.'}</p>}
         <div className="management-grid"><ul className="admin-list">{visible.map((row,i)=><li key={String(row.admin_id??i)}>
           <button aria-pressed={row===selectedRow} onClick={()=>setSelected(String(row.admin_id??i))}><strong>{String(row.title)}</strong><small>{[row.store,row.game,row.source_name,row.audience==='global'?'글로벌 추천':row.audience==='kr'?'국내 추천':''].filter(Boolean).join(' · ')}</small></button>
         </li>)}</ul>{selectedRow && <aside><h3>{sections[section]} 정보 수정</h3><p>{String(selectedRow.title)}</p>

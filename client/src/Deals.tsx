@@ -3,14 +3,16 @@ import { useEffect, useState } from 'react';
 
 const stores = {
   steam: 'Steam',
-  epic: 'Epic Games Store',
+  ea: 'EA',
+  ubisoft: 'Ubisoft Store',
   microsoft: 'Microsoft Store (Windows PC)',
 };
 
 type Store = keyof typeof stores;
 const storeKeys = Object.keys(stores) as Store[];
 const storeLinks: Partial<Record<Store, string>> = {
-  epic: 'https://store.epicgames.com/sales-and-specials/?lang=ko',
+  ea: 'https://www.ea.com/ko/sales/deals',
+  ubisoft: 'https://store.ubisoft.com/kr/deals',
 };
 type Deal = {
   image_url?:string | null;
@@ -152,7 +154,7 @@ export function Deals() {
           (!deal.fallback_until || Date.parse(deal.fallback_until) > current.checkedAt));
         const hasLiveCatalog = key === 'steam' || key === 'microsoft';
         const { unavailable } = current;
-        const size = hasLiveCatalog ? 20 : 5;
+        const size = hasLiveCatalog ? 20 : 10;
         const batchCount = Math.max(1, Math.ceil(items.length / size));
         const batch = current.batch % batchCount;
         const visible = items.slice(batch * size, (batch + 1) * size);
@@ -172,7 +174,7 @@ export function Deals() {
               </p>
             )}
             {visible.length === 0 && !unavailable && (
-              <p>{hasLiveCatalog ? '진행 중인 할인·프로모션이 없습니다.' : '등록된 할인·프로모션이 없습니다.'}</p>
+              <p>{hasLiveCatalog ? '진행 중인 할인·프로모션이 없습니다.' : '현재 할인 중인 게임이 없습니다.'}</p>
             )}
             {visible.length > 0 && (
               <ul key={batch} className="deal-list" aria-label={`${stores[key]} 할인 상품`} tabIndex={0}>
