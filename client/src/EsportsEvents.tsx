@@ -220,7 +220,7 @@ function Broadcast({ title, sources, eventUrl }: { title: string; sources: Broad
   </>;
 }
 
-type CustomGame = { name: string; url?: string | null; starts_at?: string };
+type CustomGame = { name: string; url?: string | null; starts_at?: string | null };
 type Settings = {
   games?: string[];
   selectedGames?: string[];
@@ -232,7 +232,8 @@ type Schedule = { matches: EsportsEvent[]; scheduleAvailable: boolean; liveAvail
 
 const games = ['CS2', '리그 오브 레전드', '발로란트', '배틀그라운드', '오버워치', '이터널 리턴', '도타 2', '로켓 리그'];
 const guestGames = ['리그 오브 레전드', '발로란트', '배틀그라운드'];
-const interestLimit = 10;
+const interestLimit = 3;
+const customGameLimit = 10;
 const officialChannels: Record<string, string> = {
   '배틀그라운드': 'https://www.youtube.com/@pubgesportskr/live',
   '리그 오브 레전드': 'https://www.youtube.com/@lolesports/streams',
@@ -356,7 +357,8 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
   const [draft, setDraft] = useState<string[] | null>(null);
   const [savingSelection, setSavingSelection] = useState(false);
   const [selectionError, setSelectionError] = useState('');
-  const [adding, setAdding] = useState(false);
+  const [managing, setManaging] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [addError, setAddError] = useState('');
   const [selectedGame, setSelectedGame] = useState('');
@@ -409,7 +411,7 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
       setSettings(previous => ({ ...previous, selectedGames: result.selectedGames }));
       if (!result.selectedGames.includes(selectedGame)) chooseGame(result.selectedGames[0] ?? '');
       setDraft(null);
-      setAdding(false);
+      setEditing(null);
     } catch {
       setSelectionError('관심 종목 선택을 저장하지 못했습니다. 다시 시도해 주세요.');
     } finally {
@@ -417,9 +419,9 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
     }
   }
 
-  async function addGame(event: FormEvent<HTMLFormElement>) {
+  async function saveGame(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!member || !settings) return;
+    if (!member || !settings || editing === null || saving) return;
     setAddError('');
     const fields = new FormData(event.currentTarget);
     const name = String(fields.get('gameName') ?? '').trim();
@@ -434,37 +436,34 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
       setAddError('YouTube의 영상·방송·채널 주소를 입력해 주세요.');
       return;
     }
-    if (Object.hasOwn(customGames, key) || games.some(game => gameKey(game) === key)) {
+    if ((key !== editing && Object.hasOwn(customGames, key)) || games.some(game => gameKey(game) === key)) {
       setAddError('이미 관심 종목에 있는 게임입니다.');
       return;
     }
-    const startsAt = new Date(String(fields.get('startsAt')) + '+09:00');
-    if (!Number.isFinite(startsAt.getTime())) {
+    const date = String(fields.get('startsAt') ?? '');
+    const startsAt = date ? new Date(date + '+09:00') : null;
+    if (startsAt && !Number.isFinite(startsAt.getTime())) {
       setAddError('경기 시작 일시를 확인해 주세요.');
       return;
     }
-    const newGame = { name, url: source?.url ?? null, starts_at: startsAt.toISOString(), selectIfRoom: true };
+    const newGame = { name, url: source?.url ?? null, starts_at: startsAt?.toISOString(), selectIfRoom: true };
     setSaving(true);
     try {
-      const response = await fetch('/api/me/esports/games', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(newGame),
+      const response = await fetch('/api/me/esports/games' + (editing ? '/' + encodeURIComponent('custom:' + editing) : ''), {
+        method: editing ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(newGame),
       });
       if (response.status === 409) {
-        setAddError('이미 등록한 종목입니다.');
+        const result: { code?: string } = await response.json().catch(() => ({}));
+        setAddError(result.code === 'registration_limit' ? '직접 등록은 최대 10개까지 가능합니다.' : '이미 등록한 종목입니다.');
         return;
       }
       if (!response.ok) throw new Error();
       const next: Settings = await response.json();
       setSettings(next);
       const id = 'custom:' + key;
-      if (next.selectedGames?.includes(id)) {
-        chooseGame(id);
-        setDraft(null);
-      } else {
-        setSelectionError('등록했습니다. 이 종목을 보려면 기존 관심 종목 하나를 해제하고 선택해 주세요.');
-      }
+      if ((!editing || selectedGame === 'custom:' + editing) && next.selectedGames?.includes(id)) chooseGame(id);
       refresh();
-      setAdding(false);
+      setEditing(null);
     } catch {
       setAddError('관심 종목을 저장하지 못했습니다. 다시 시도해 주세요.');
     } finally {
@@ -472,6 +471,26 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
     }
   }
 
+  async function deleteGame(key: string, name: string) {
+    if (saving || !window.confirm(`직접 등록한 ‘${name}’을 삭제할까요?`)) return;
+    setSaving(true);
+    setAddError('');
+    try {
+      const response = await fetch('/api/me/esports/games/' + encodeURIComponent('custom:' + key), { method: 'DELETE' });
+      if (!response.ok) throw new Error();
+      const next: Settings = await response.json();
+      setSettings(next);
+      if (selectedGame === 'custom:' + key) chooseGame('');
+      setEditing(null);
+    } catch {
+      setAddError('종목을 삭제하지 못했습니다. 다시 시도해 주세요.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const editedGame = editing ? customGames[editing] : undefined;
+  const registeredCount = Object.keys(customGames).length;
   const custom = selectedGame.startsWith('custom:') ? customGames[selectedGame.slice(7)] : undefined;
   const dayStart = Math.floor((now + koreaOffsetMs) / dayMs) * dayMs - koreaOffsetMs;
   const listedMatches: EsportsEvent[] = [];
@@ -517,9 +536,16 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
         ))}
         {member && <button type="button" disabled={!settings || savingSelection || saving} aria-expanded={draft !== null} onClick={() => {
           setDraft(current => current === null ? [...savedGames] : null);
-          setAdding(false);
+          setManaging(false);
+          setEditing(null);
           setSelectionError('');
         }}>관심 종목 선택</button>}
+        {member && <button type="button" disabled={!settings || savingSelection || saving} aria-expanded={managing} onClick={() => {
+          setManaging(current => !current);
+          setDraft(null);
+          setEditing(null);
+          setAddError('');
+        }}>직접 등록 관리</button>}
       </div>
       {member && settings && !savedGames.length && draft === null && <p>대회와 방송을 볼 관심 종목을 최대 {interestLimit}개 선택해 주세요.</p>}
       {settingsError && <p role="alert">관심 종목을 불러오지 못했습니다.{' '}
@@ -543,27 +569,45 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
           {selectionError && <p role="alert">{selectionError}</p>}
           <div className="deal-controls">
             <button type="button" disabled={saving || savingSelection} onClick={() => void saveSelection()}>선택 저장</button>
-            <button type="button" disabled={saving || savingSelection} onClick={() => { setDraft(null); setAdding(false); }}>취소</button>
-            <button type="button" disabled={saving || savingSelection} aria-expanded={adding} onClick={() => {
-              setAddError('');
-              setAdding(current => !current);
-            }}>+ 관심 종목 직접 등록</button>
+            <button type="button" disabled={saving || savingSelection} onClick={() => { setDraft(null); setEditing(null); }}>취소</button>
           </div>
         </div>
       )}
-      {member && adding && (
-        <form className="esports-settings" aria-label="관심 종목 추가" onSubmit={addGame}>
-          <label>게임 이름 <input name="gameName" required maxLength={80} disabled={saving} /></label>
-          <label>경기 시작 일시 (한국 시간) <input name="startsAt" type="datetime-local" required disabled={saving}
-            defaultValue={new Date(Date.now() + koreaOffsetMs).toISOString().slice(0, 16)} /></label>
-          <label>YouTube 방송 주소 (선택) <input name="gameUrl" type="url" maxLength={500} disabled={saving}
-            placeholder="https://…" /></label>
+      {member && managing && (
+        <section className="esports-settings" aria-label="직접 등록 관리">
+          <h4>직접 등록한 게임 ({registeredCount}/{customGameLimit})</h4>
+          {registeredCount > 0 && <ul>
+            {Object.entries(customGames).map(([key, game]) => (
+              <li key={key} className="deal-controls">
+                <span>{game.name}</span>
+                <button type="button" disabled={saving} aria-label={game.name + ' 수정'} onClick={() => {
+                  setEditing(key);
+                  setAddError('');
+                }}>수정</button>
+                <button type="button" disabled={saving} aria-label={game.name + ' 삭제'} onClick={() => void deleteGame(key, game.name)}>삭제</button>
+              </li>
+            ))}
+          </ul>}
+          <button type="button" disabled={saving || registeredCount >= customGameLimit} onClick={() => {
+            setEditing('');
+            setAddError('');
+          }}>+ 게임 추가</button>
+          {editing !== null && <form key={editing} className="esports-settings" aria-label={editing ? '등록 게임 수정' : '등록 게임 추가'} onSubmit={saveGame}>
+            <label>게임 이름 <input name="gameName" defaultValue={editedGame?.name} required maxLength={80} disabled={saving} /></label>
+            <label>경기 시작 일시 (한국 시간) <input name="startsAt" type="datetime-local" disabled={saving}
+              required={!editing || !!editedGame?.starts_at}
+              defaultValue={editedGame?.starts_at
+                ? new Date(Date.parse(editedGame.starts_at) + koreaOffsetMs).toISOString().slice(0, 16)
+                : editing ? '' : new Date(Date.now() + koreaOffsetMs).toISOString().slice(0, 16)} /></label>
+            <label>YouTube 방송 주소 (선택) <input name="gameUrl" type="url" maxLength={500} disabled={saving}
+              defaultValue={editedGame?.url ?? ''} placeholder="https://…" /></label>
+            <div className="deal-controls">
+              <button type="submit" disabled={saving}>{editing ? '변경 저장' : '추가'}</button>
+              <button type="button" disabled={saving} onClick={() => { setEditing(null); setAddError(''); }}>취소</button>
+            </div>
+          </form>}
           {addError && <p role="alert">{addError}</p>}
-          <div className="deal-controls">
-            <button type="submit" disabled={saving}>추가</button>
-            <button type="button" disabled={saving} onClick={() => setAdding(false)}>취소</button>
-          </div>
-        </form>
+        </section>
       )}
       {card && events.length > 1 && (
         <div className="esports-controls">
