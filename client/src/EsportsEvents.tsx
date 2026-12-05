@@ -529,27 +529,24 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
 
   return (
     <>
-      <h3>관심 종목</h3>
-      <div className="esports-controls esports-game-picker" role="group" aria-label="관심 종목 선택">
+      <h3>시청할 게임 종목</h3>
+      <div className="esports-controls esports-game-picker" role="group" aria-label="시청할 게임 종목">
         {gameOptions.map(game => (
           <button type="button" key={game} aria-pressed={selectedGame === game} onClick={() => chooseGame(game)}>{options.get(game)}</button>
         ))}
-        {member && <button type="button" disabled={!settings || savingSelection || saving} aria-expanded={draft !== null} onClick={() => {
-          setDraft(current => current === null ? [...savedGames] : null);
-          setManaging(false);
-          setEditing(null);
-          setSelectionError('');
-        }}>관심 종목 선택</button>}
-        {member && <button type="button" disabled={!settings || savingSelection || saving} aria-expanded={managing} onClick={() => {
-          setManaging(current => !current);
-          setDraft(null);
-          setEditing(null);
-          setAddError('');
-        }}>직접 등록 관리</button>}
+
       </div>
       {member && settings && !savedGames.length && draft === null && <p>대회와 방송을 볼 관심 종목을 최대 {interestLimit}개 선택해 주세요.</p>}
       {settingsError && <p role="alert">관심 종목을 불러오지 못했습니다.{' '}
         <button type="button" onClick={() => setSettingsAttempt(current => current + 1)}>다시 시도</button></p>}
+      {member && <div className="esports-tools">
+        <section aria-label="관심 종목 선택">
+          <button type="button" disabled={!settings || savingSelection || saving} aria-expanded={draft !== null} onClick={() => {
+          setDraft(current => current === null ? [...savedGames] : null);
+          setManaging(false);
+          setEditing(null);
+          setSelectionError('');
+        }}>관심 종목 선택</button>
       {draft !== null && (
         <div className="esports-settings">
           <fieldset disabled={savingSelection || saving}>
@@ -573,6 +570,14 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
           </div>
         </div>
       )}
+        </section>
+        <section aria-label="직접 등록 게임 관리">
+          <button type="button" disabled={!settings || savingSelection || saving} aria-expanded={managing} onClick={() => {
+          setManaging(current => !current);
+          setDraft(null);
+          setEditing(null);
+          setAddError('');
+        }}>직접 등록 관리</button>
       {member && managing && (
         <section className="esports-settings" aria-label="직접 등록 관리">
           <h4>직접 등록한 게임 ({registeredCount}/{customGameLimit})</h4>
@@ -609,6 +614,8 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
           {addError && <p role="alert">{addError}</p>}
         </section>
       )}
+        </section>
+      </div>}
       {card && events.length > 1 && (
         <div className="esports-controls">
           <button type="button" aria-label="이전 경기" onClick={() => setSelectedMatch(events[(events.indexOf(card) + events.length - 1) % events.length].slug)}>←</button>
