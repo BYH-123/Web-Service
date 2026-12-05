@@ -1,3 +1,4 @@
+import { defaults, games, type GuestPick } from './GuestEsports';
 import { useEffect, useId, useState, useRef } from 'react';
 import type { FormEvent } from 'react';
 
@@ -230,8 +231,6 @@ type Settings = {
 
 type Schedule = { matches: EsportsEvent[]; scheduleAvailable: boolean; liveAvailable: boolean };
 
-const games = ['CS2', '리그 오브 레전드', '발로란트', '배틀그라운드', '오버워치', '이터널 리턴', '도타 2', '로켓 리그'];
-const guestGames = ['리그 오브 레전드', '발로란트', '배틀그라운드'];
 const interestLimit = 3;
 const customGameLimit = 10;
 const officialChannels: Record<string, string> = {
@@ -361,7 +360,8 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
   const [editing, setEditing] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [addError, setAddError] = useState('');
-  const [selectedGame, setSelectedGame] = useState('');
+  const [guest,setGuest] = useState<GuestPick[]>(defaults);
+  const [chosenGame, setSelectedGame] = useState('');
   const [selectedMatch, setSelectedMatch] = useState('');
 
   useEffect(() => {
@@ -391,7 +391,22 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
   for (const [key, game] of Object.entries(customGames)) options.set('custom:' + key, game.name);
   const savedGames = (settings?.selectedGames ?? settings?.games ?? [])
     .filter(game => options.has(game)).slice(0, interestLimit);
-  const gameOptions = member ? savedGames : guestGames;
+  useEffect(()=>{
+    if (member) return;
+    const controller=new AbortController();
+    const load=async ()=>{
+      try {
+        const r=await fetch('/api/esports-guest',{signal:controller.signal,cache:'no-store'});
+        if (r.ok) {const data=await r.json(); if (!controller.signal.aborted) setGuest(data);}
+      } catch { /* Keep the last available selection. */ }
+    };
+    void load();
+    const timer=setInterval(load,scheduleRefreshMs);
+    return ()=>{controller.abort();clearInterval(timer);};
+  },[member]);
+  const gameOptions = member ? savedGames : guest.map(p=>p.game);
+  const selectedGame = !member && !gameOptions.includes(chosenGame) ? '' : chosenGame;
+  const preferred = !member && guest.find(p=>p.game===selectedGame)?.slug;
 
   function chooseGame(game: string) {
     setSelectedGame(game);
@@ -519,7 +534,7 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
   const events = [...tournaments, ...listedMatches.filter(match => match.live || match.broadcast_available || isToday(match))];
   const featuredWithStream = tournaments.find(event => featuredMatch(event, matches, now));
   const card = selectedGame ? events.find(event => event.slug === selectedMatch)
-    ?? (featuredWithStream || events.find(event => event.live && eventSources(event).some(source => source.embed))
+    ?? (preferred && events.find(event=>event.slug===preferred) || featuredWithStream || events.find(event => event.live && eventSources(event).some(source => source.embed))
       || events.find(event => event.live && eventSources(event).length)
       || events.find(event => event.live) || events.find(event => canOpenBroadcast(event, now))
       || today.find(event => Date.parse(event.starts_at) >= now) || events[0]) : undefined;

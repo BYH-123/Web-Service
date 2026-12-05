@@ -41,6 +41,20 @@ export function mountAdmin(app, pool, requireMember, getSession) {
   const isAdmin = res => !!adminId && res.locals.member === adminId;
   app.get('/api/me/admin', requireMember, (_req,res) => res.json({ admin:isAdmin(res) }));
   app.use('/api/admin', requireMember, (_req,res,next) => isAdmin(res) ? next() : res.sendStatus(403));
+  const guestGames = ['CS2','리그 오브 레전드','발로란트','배틀그라운드','오버워치','이터널 리턴','도타 2','로켓 리그'];
+  app.get('/api/esports-guest', async (_req,res) => {
+    const result = await pool.query("select patch from game_auth.content_edits where section='guest_esports' and item_id='selection'");
+    res.set('Cache-Control','no-store').json(result.rows[0]?.patch ?? guestGames.slice(1,4).map(game=>({game,slug:''})));
+  });
+  app.put('/api/admin/esports-guest', express.json({limit:'4kb'}), async (req,res) => {
+    const picks = req.body;
+    if (!Array.isArray(picks) || picks.length !== 3 ||
+        !picks.every(p=>guestGames.includes(p?.game) && typeof p.slug==='string' && p.slug.length<=250) ||
+        new Set(picks.map(p=>p.game)).size !== 3) return res.sendStatus(400);
+    await pool.query("insert into game_auth.content_edits(section,item_id,patch) values ('guest_esports','selection',$1) on conflict(section,item_id) do update set patch=excluded.patch",
+      [JSON.stringify(picks.map(({game,slug})=>({game,slug})))]);
+    res.sendStatus(204);
+  });
   mountReports(app, pool, getSession);
   app.get('/api/admin/members', async (req,res) => {
     const offset = Number(req.query.offset ?? 0);

@@ -1,3 +1,4 @@
+import { GuestEsportsEditor, games } from './GuestEsports';
 import { Profile } from './Profile';
 import { ReportForm, ReportInbox } from './Reports';
 import type { ReactNode } from 'react';
@@ -52,6 +53,7 @@ function MemberRow({user,refresh}:{user:Member;refresh:()=>void}) {
 
 function Manager({section,targetId}:{section:Section;targetId:string}) {
   const [text,setText] = useState('');
+  const [game,setGame] = useState('');
   const [store, setStore] = useState('');
   const [query,setQuery] = useState('');
   const [offset,setOffset] = useState(0);
@@ -95,10 +97,17 @@ function Manager({section,targetId}:{section:Section;targetId:string}) {
   const storeNames: Record<string,string> = {steam:'Steam', microsoft:'Microsoft Store', ea:'EA', battle_net:'Battle.net', ubisoft:'Ubisoft'};
   const storeKeys = [...new Set(['steam','ea','ubisoft','microsoft', ...rows.map(row=>row.store).filter((key): key is string=>typeof key==='string' && !!key)])];
   const storeRows = section==='deals' && store ? rows.filter(row=>row.store===store) : rows;
-  const visible = storeRows.filter(r=>[r.title,r.game,r.store,r.source_name].some(v=>String(v??'').toLowerCase().includes(text.trim().toLowerCase())));
+  const visible = storeRows.filter(row=>section!=='esports' || !game || row.game===game).filter(r=>[r.title,r.game,r.store,r.source_name].some(v=>String(v??'').toLowerCase().includes(text.trim().toLowerCase())));
   const selectedMember = members.find(u=>u.id===selected) ?? members[0];
   const selectedRow = visible.find((r,i)=>String(r.admin_id??i)===selected) ?? (selected && selected===targetId ? undefined : visible[0]);
   return <section aria-label={sections[section]}><h2>{sections[section]}</h2>
+    {section==='esports' && <>
+      <GuestEsportsEditor rows={rows}/>
+      <label>대회 목록 종목 <select value={game} onChange={e=>{setGame(e.target.value);setSelected('');}}>
+        <option value="">전체 종목</option>
+        {[...new Set([...games,...rows.map(row=>row.game).filter((g):g is string=>typeof g==='string')])].map(g=><option key={g}>{g}</option>)}
+      </select></label>
+    </>}
     {section==='deals' && <div role="group" aria-label="스토어 선택" className="admin-tabs">
       {['', ...storeKeys].map(key=><button type="button" key={key} aria-pressed={store===key}
         onClick={()=>{setStore(key);setSelected('');}}>{key ? storeNames[key] ?? key : '전체'}</button>)}
