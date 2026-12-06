@@ -129,7 +129,6 @@ export function mountAuth(app) {
     rateLimit: { enabled: true },
     socialProviders,
   });
-  const preferences = '/api/me/upcoming-games';
   const requireMember = async (req, res, next) => {
     res.set('Cache-Control', 'private, no-store');
     const session = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) });
@@ -145,17 +144,29 @@ export function mountAuth(app) {
     res.json(rows[0]);
   });
   const applyEdits = mountAdmin(app, pool, requireMember, req => auth.api.getSession({ headers: fromNodeHeaders(req.headers) }));
-  app.use([preferences, esportsPreferences], requireMember);
-  app.get(preferences, async (_req, res) => {
-    const result = await pool.query('select cards from game_auth.upcoming_preferences where user_id=$1', [res.locals.member]);
+  const settingsRouter = express.Router();
+  app.use('/api/admin/members/:id/settings', async (req, res, next) => {
+    // mountAdmin checks the admin session before requests reach this route.
+    const target = req.params.id;
+    const result = await pool.query('select 1 from game_auth."user" where id=$1', [target]);
+    if (!result.rowCount) return res.sendStatus(404);
+    res.locals.settingsOwner = target;
+    next();
+  }, settingsRouter);
+  app.use('/api/me', requireMember, (_req, res, next) => {
+    res.locals.settingsOwner = res.locals.member;
+    next();
+  }, settingsRouter);
+  settingsRouter.get('/upcoming-games', async (_req, res) => {
+    const result = await pool.query('select cards from game_auth.upcoming_preferences where user_id=$1', [res.locals.settingsOwner]);
     res.json(result.rows[0]?.cards ?? {});
   });
-  app.put(preferences + '/:card', express.json({limit:'1mb'}), async (req, res) => {
+  settingsRouter.put('/upcoming-games/:card', express.json({limit:'1mb'}), async (req, res) => {
     const key = req.params.card;
     if (!/^(?:(?:global|kr)-[123]|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/.test(key)) return res.sendStatus(400);
     const { title, date, link, reset } = req.body ?? {};
     if (reset === true) {
-      await pool.query('update game_auth.upcoming_preferences set cards=cards-$2::text where user_id=$1', [res.locals.member,key]);
+      await pool.query('update game_auth.upcoming_preferences set cards=cards-$2::text where user_id=$1', [res.locals.settingsOwner,key]);
       return res.sendStatus(204);
     }
     if (typeof title !== 'string' || !title.trim() || title.length > 120 ||
@@ -172,29 +183,29 @@ export function mountAuth(app) {
       on conflict(user_id) do update set cards=jsonb_set(p.cards, array[$2::text],
         jsonb_strip_nulls(coalesce(p.cards->$2, '{}'::jsonb) || $3::jsonb))
       where p.cards ? $2 or (select count(*) from jsonb_object_keys(p.cards)) < 5
-      returning cards->$2 as card`, [res.locals.member,key,JSON.stringify(card)]);
+      returning cards->$2 as card`, [res.locals.settingsOwner,key,JSON.stringify(card)]);
     if (!result.rowCount) return res.sendStatus(409);
     res.json(result.rows[0].card);
   });
-  app.get(esportsPreferences, async (_req, res) => {
-    const result = await pool.query('select settings from game_auth.esports_preferences where user_id=$1', [res.locals.member]);
+  settingsRouter.get('/esports', async (_req, res) => {
+    const result = await pool.query('select settings from game_auth.esports_preferences where user_id=$1', [res.locals.settingsOwner]);
     res.json(await withSchedules(visiblePreferences(result.rows[0]?.settings)));
   });
-  app.put(esportsPreferences, express.json({ limit: '8kb' }), async (req, res) => {
+  settingsRouter.put('/esports', express.json({ limit: '8kb' }), async (req, res) => {
     const settings = parseEsportsPreferences(req.body);
     if (!settings) return res.sendStatus(400);
     await pool.query(`insert into game_auth.esports_preferences as p (user_id, settings)
       values ($1, $2::jsonb) on conflict (user_id) do update set settings = p.settings || excluded.settings`,
-    [res.locals.member, JSON.stringify(settings)]);
+    [res.locals.settingsOwner, JSON.stringify(settings)]);
     res.json(settings);
   });
-  app.put(esportsPreferences + '/selection', express.json({ limit: '8kb' }), async (req, res) => {
+  settingsRouter.put('/esports/selection', express.json({ limit: '8kb' }), async (req, res) => {
     const { selectedGames } = req.body ?? {};
     if (!Array.isArray(selectedGames) || selectedGames.length > interestLimit ||
         selectedGames.some(game => typeof game !== 'string') || new Set(selectedGames).size !== selectedGames.length) {
       return res.sendStatus(400);
     }
-    const member = res.locals.member;
+    const member = res.locals.settingsOwner;
     const result = await pool.query('select settings from game_auth.esports_preferences where user_id=$1', [member]);
     const settings = visiblePreferences(result.rows[0]?.settings);
     const available = new Set(selectableEsportsGames);
@@ -223,7 +234,7 @@ export function mountAuth(app) {
       return res.status(409).json({ code: 'duplicate' });
     }
 
-    const member = res.locals.member;
+    const member = res.locals.settingsOwner;
     const client = await pool.connect();
     let savedSettings;
     try {
@@ -272,10 +283,10 @@ export function mountAuth(app) {
     res.json(!oldKey && req.body.selectIfRoom !== true ? result.customGames : result);
   }
 
-  const gamePath = esportsPreferences + '/games';
-  app.post(gamePath, express.json({ limit: '8kb' }), manageGame);
-  app.put(gamePath + '/:key', express.json({ limit: '8kb' }), manageGame);
-  app.delete(gamePath + '/:key', manageGame);
+  const gamePath = '/esports/games';
+  settingsRouter.post(gamePath, express.json({ limit: '8kb' }), manageGame);
+  settingsRouter.put(gamePath + '/:key', express.json({ limit: '8kb' }), manageGame);
+  settingsRouter.delete(gamePath + '/:key', manageGame);
   app.all('/api/auth/*splat', toNodeHandler(async (request) => {
     const response = await auth.handler(request);
     const cookies = response.headers.getSetCookie();

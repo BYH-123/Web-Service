@@ -1,3 +1,5 @@
+import { MyUpcomingGames } from './MyUpcomingGames';
+import { MemberEsportsSettings } from './EsportsEvents';
 import { GuestEsportsEditor, games } from './GuestEsports';
 import { Profile } from './Profile';
 import { ReportForm, ReportInbox } from './Reports';
@@ -121,7 +123,12 @@ function Manager({section,targetId}:{section:Section;targetId:string}) {
       section==='members' ? <>
         {!members.length && <p>조회된 회원이 없습니다.</p>}
         <div className="management-grid"><ul className="admin-list">{members.map(u=><li key={u.id}><button aria-pressed={selectedMember?.id===u.id} onClick={()=>setSelected(u.id)}><strong>{u.name}</strong><span>{u.email}</span><small>{u.admin?'관리자':'회원'}</small></button></li>)}</ul>
-        {selectedMember && <aside><h3>회원 정보 수정</h3><ul className="member-detail"><MemberRow key={selectedMember.id} user={selectedMember} refresh={refresh}/></ul></aside>}</div>
+        {selectedMember && <aside><h3>회원 정보 수정</h3><ul className="member-detail"><MemberRow key={selectedMember.id} user={selectedMember} refresh={refresh}/></ul>
+          <div key={selectedMember.id}>
+            <h3>{selectedMember.name}님의 개인 설정</h3>
+            <MyUpcomingGames endpoint={'/api/admin/members/'+encodeURIComponent(selectedMember.id)+'/settings/upcoming-games'} />
+            <MemberEsportsSettings member={selectedMember.id} endpoint={'/api/admin/members/'+encodeURIComponent(selectedMember.id)+'/settings/esports'} />
+          </div></aside>}</div>
         {(offset>0 || more) && <div className="admin-tabs"><button disabled={!offset} onClick={()=>setOffset(offset-30)}>이전</button>
         <span>{Math.floor(offset/30)+1}페이지</span><button disabled={!more} onClick={()=>setOffset(offset+30)}>다음</button></div>}
       </> : <>

@@ -362,7 +362,15 @@ export function EsportsEvents({ member }: { member: string | null }) {
   );
 }
 
-function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
+export function MemberEsportsSettings({member, endpoint}: {member: string; endpoint: string}) {
+  return <section className="esports"><h2>대회·방송</h2>
+    <EsportsBoard member={member} endpoint={endpoint} settingsOnly featured={[]} matches={[]}
+      now={Date.now()} schedule={null} refresh={() => {}} />
+  </section>;
+}
+
+function EsportsBoard({ member, featured, matches, now, schedule, refresh, endpoint = '/api/me/esports', settingsOnly = false }: {
+  endpoint?: string; settingsOnly?: boolean;
   member: string | null; featured: EsportsEvent[]; matches: EsportsEvent[]; now: number;
   schedule: Schedule | null; refresh: () => void;
 }) {
@@ -373,7 +381,7 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
   const [draft, setDraft] = useState<string[] | null>(null);
   const [savingSelection, setSavingSelection] = useState(false);
   const [selectionError, setSelectionError] = useState('');
-  const [managing, setManaging] = useState(false);
+  const [managing, setManaging] = useState(settingsOnly);
   const [editing, setEditing] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [addError, setAddError] = useState('');
@@ -384,7 +392,7 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
   useEffect(() => {
     if (!member) return;
     const controller = new AbortController();
-    fetch('/api/me/esports', { signal: controller.signal }).then(async response => {
+    fetch(endpoint, { signal: controller.signal }).then(async response => {
       if (!response.ok) throw new Error();
       const result: Settings = await response.json();
       if (!controller.signal.aborted) {
@@ -395,7 +403,7 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
       if (!controller.signal.aborted) setSettingsError(true);
     });
     return () => controller.abort();
-  }, [member, settingsAttempt, koreaDay]);
+  }, [member, endpoint, settingsAttempt, koreaDay]);
 
   const customGames = { ...settings?.customGames };
   // Older profiles can already have manually entered broadcasts.
@@ -435,7 +443,7 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
     setSavingSelection(true);
     setSelectionError('');
     try {
-      const response = await fetch('/api/me/esports/selection', {
+      const response = await fetch(endpoint + '/selection', {
         method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ selectedGames: draft }),
       });
       if (!response.ok) throw new Error();
@@ -487,7 +495,7 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
     const newGame = { name, twitch_url: twitch?.url, schedule_url: scheduleUrl, url: source?.url ?? null, starts_at: startsAt?.toISOString(), selectIfRoom: true };
     setSaving(true);
     try {
-      const response = await fetch('/api/me/esports/games' + (editing ? '/' + encodeURIComponent('custom:' + editing) : ''), {
+      const response = await fetch(endpoint + '/games' + (editing ? '/' + encodeURIComponent('custom:' + editing) : ''), {
         method: editing ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(newGame),
       });
       if (response.status === 409) {
@@ -514,7 +522,7 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
     setSaving(true);
     setAddError('');
     try {
-      const response = await fetch('/api/me/esports/games/' + encodeURIComponent('custom:' + key), { method: 'DELETE' });
+      const response = await fetch(endpoint + '/games/' + encodeURIComponent('custom:' + key), { method: 'DELETE' });
       if (!response.ok) throw new Error();
       const next: Settings = await response.json();
       setSettings(next);
@@ -573,12 +581,12 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
   return (
     <>
       <h3>시청할 게임 종목</h3>
-      <div className="esports-controls esports-game-picker" role="group" aria-label="시청할 게임 종목">
+      {settingsOnly ? <p>{settings ? savedGames.map(id => options.get(id)).join(' · ') || '선택한 종목이 없습니다.' : ''}</p> : <div className="esports-controls esports-game-picker" role="group" aria-label="시청할 게임 종목">
         {gameOptions.map(game => (
           <button type="button" key={game} aria-pressed={selectedGame === game} onClick={() => chooseGame(game)}>{options.get(game)}</button>
         ))}
 
-      </div>
+      </div>}
       {member && settings && !savedGames.length && draft === null && <p>대회와 방송을 볼 관심 종목을 최대 {interestLimit}개 선택해 주세요.</p>}
       {settingsError && <p role="alert">관심 종목을 불러오지 못했습니다.{' '}
         <button type="button" onClick={() => setSettingsAttempt(current => current + 1)}>다시 시도</button></p>}
@@ -642,9 +650,20 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
           }}>+ 게임 추가</button>
           {editing !== null && <form key={editing} className="esports-settings" aria-label={editing ? '등록 게임 수정' : '등록 게임 추가'} onSubmit={saveGame}>
             <label>게임 이름 <input name="gameName" defaultValue={editedGame?.name} required maxLength={80} disabled={saving} /></label>
-            <label>경기 일정 링크 (선택) <input name="scheduleUrl" type="url" maxLength={2000} disabled={saving}
-              defaultValue={editedGame?.schedule_url ?? ''} placeholder="https://…" /></label>
-            <small>콜 오브 듀티 리그 공식 일정, iCalendar(.ics) 또는 구조화된 경기 정보가 있는 대회 페이지를 지원합니다.</small>
+            <div className="schedule-link-field">
+              <label htmlFor="esports-schedule-url">경기 일정 링크 (선택)</label>
+              <details>
+                <summary aria-label="경기 일정 링크 등록 방법" title="경기 일정 링크 등록 방법">ⓘ</summary>
+                <ol>
+                  <li>대회 공식 사이트에서 경기 날짜와 시간이 표시된 일정 페이지를 여세요. ‘캘린더 구독’이나 ‘iCal’이 있다면 공개 .ics 링크를 복사하세요.</li>
+                  <li>https://로 시작하는 주소를 아래 칸에 붙여 넣으세요. 예를 들어 콜 오브 듀티 리그는 <a href="https://www.callofdutyleague.com/en-us/schedule" target="_blank" rel="noreferrer">공식 일정 페이지</a> 주소를 그대로 사용하면 됩니다. YouTube·Twitch 주소는 각각의 방송 칸에 입력하세요.</li>
+                  <li>저장 후 해당 게임을 관심 종목으로 선택하고 ‘오늘의 경기 일정’에서 한국 시간 기준 당일 경기를 확인하세요.</li>
+                  <li>일정을 읽지 못했다면 로그인 없이 열리는 공식 일정인지 확인하세요. 일반 페이지는 구조화된 경기 정보가 있어야 합니다. 지원되는 주소가 없으면 일정 링크를 비우고 아래에 경기 시작 일시를 한국 시간으로 직접 입력하세요.</li>
+                </ol>
+              </details>
+              <input id="esports-schedule-url" name="scheduleUrl" type="url" maxLength={2000} disabled={saving}
+                defaultValue={editedGame?.schedule_url ?? ''} placeholder="https://…" />
+            </div>
             <label>경기 시작 일시 (한국 시간) <input name="startsAt" type="datetime-local" disabled={saving}
               defaultValue={editedGame?.starts_at
                 ? new Date(Date.parse(editedGame.starts_at) + koreaOffsetMs).toISOString().slice(0, 16)
@@ -662,6 +681,7 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
       )}
         </section>
       </div>}
+      {!settingsOnly && <>
       {gameOptions.some(id => (!selectedGame || selectedGame === id) && id.startsWith('custom:') && customGames[id.slice(7)]?.schedule === null) && <p role="status">등록한 링크에서 경기 일정을 읽지 못했습니다. 직접 등록 관리에서 링크를 확인해 주세요.</p>}
       {card && events.length > 1 && (
         <div className="esports-controls">
@@ -711,6 +731,7 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
           </ul>
         )}
       </section>}
+      </>}
     </>
   );
 }
