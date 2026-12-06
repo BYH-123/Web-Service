@@ -3,6 +3,7 @@ import { useEffect, useId, useState, useRef } from 'react';
 import type { FormEvent } from 'react';
 
 type EsportsEvent = {
+  channel_url?: string | null;
   user_registered?: boolean;
   slug: string;
   game: string;
@@ -286,8 +287,9 @@ function EventCard({ card, matches, now, fallback }: {
       <h3>{card.title}</h3>
       {match ? <p>{match.title}</p> : event.kind === 'match' && (event.series || event.league) && <p>{event.series || event.league}</p>}
       <p>시작 <time dateTime={event.starts_at}>{dateTime.format(new Date(event.starts_at))}</time> (KST)</p>
+      {event.channel_url && !sources.length && <p>이 경기와 일치하는 중계를 아직 확인하지 못했어요. <a href={event.channel_url} target="_blank" rel="noreferrer">공식 방송 채널 보기 ↗</a></p>}
       {!sources.length && fallback && <SourceLink source={fallback} directory />}
-      {mayPlay && (sources.length > 0 || !fallback)
+      {event.channel_url && !sources.length ? null : mayPlay && (sources.length > 0 || !fallback)
         ? <Broadcast key={event.slug} title={event.title + ' 중계'} sources={sources} eventUrl={eventUrl} />
         : sources.length ? <SourceLink source={sources[0]} />
         : eventUrl && <a href={eventUrl} target="_blank" rel="noopener noreferrer">공식 일정 보기 ↗</a>}
@@ -361,7 +363,7 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
 }) {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [settingsError, setSettingsError] = useState(false);
-  const koreaDay = Math.floor((now + koreaOffsetMs) / dayMs);
+  const channelRefreshPeriod = Math.floor(now / (15 * 60000));
   const [settingsAttempt, setSettingsAttempt] = useState(0);
   const [draft, setDraft] = useState<string[] | null>(null);
   const [savingSelection, setSavingSelection] = useState(false);
@@ -384,7 +386,7 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
       if (!controller.signal.aborted) setSettingsError(true);
     });
     return () => controller.abort();
-  }, [member, settingsAttempt, koreaDay]);
+  }, [member, settingsAttempt, channelRefreshPeriod]);
 
   const customGames = settings?.customGames ?? {};
   const options = new Map(games.map(game => [game, game]));
@@ -450,10 +452,16 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
       const existing = listedMatches.find(match => gameKey(match.game) === gameKey(registered.name) && match.title === row.title && Date.parse(match.starts_at) === Date.parse(row.starts_at));
       if (existing) {
         if (row.streams?.length) { existing.streams = row.streams; existing.watch_url = null; }
+        else {
+          const original = matching.find(match => match.slug === existing.slug);
+          existing.streams = original?.streams ?? [];
+          existing.watch_url = original?.watch_url ?? null;
+          existing.channel_url = registered.url || registered.twitch_url;
+        }
         continue;
       }
       listedMatches.push({ user_registered:true, slug: JSON.stringify([id, row.title, row.starts_at]), title: row.title, game: registered.name,
-        starts_at: row.starts_at, league: registered.tournament, kind: 'match', status: 'not_started', streams: row.streams?.length ? row.streams : [registered.live_url ?? registered.url, registered.twitch_url].filter((s): s is string => !!s), watch_url: row.streams?.length ? null : registered.url ?? null, event_url: registered.schedule_url ?? null });
+        starts_at: row.starts_at, league: registered.tournament, kind: 'match', status: 'not_started', streams: row.streams ?? [], watch_url: null, channel_url: registered.url || registered.twitch_url, event_url: registered.schedule_url ?? null });
     }
     if (!registered?.schedule_url && registered?.starts_at && !matching.some(match => Date.parse(match.starts_at) === Date.parse(registered.starts_at!))) {
       listedMatches.push({ user_registered:true, slug: id, title: registered.tournament || registered.name, game: registered.name, kind: 'match',
@@ -609,8 +617,8 @@ export function AdminTournamentCatalog() {
       setAddError('게임 이름을 입력해 주세요.');
       return;
     }
-    if (url && (source?.platform !== 'YouTube' || source.url.length > 500)) {
-      setAddError('YouTube의 영상·방송·채널 주소를 입력해 주세요.');
+    if (url && (!source || source.url.length > 500)) {
+      setAddError('YouTube 또는 Twitch의 공식 채널·영상 주소를 입력해 주세요.');
       return;
     }
     if ((key !== editing && Object.hasOwn(customGames, key)) || games.some(game => gameKey(game) === key)) {
@@ -628,8 +636,9 @@ export function AdminTournamentCatalog() {
     if (!scheduleUrl && !startsAt) { setAddError('경기 시작 일시 또는 일정 링크를 입력해 주세요.'); return; }
     const twitchInput = String(fields.get('twitchUrl') ?? '').trim();
     const twitch = broadcastSource(twitchInput);
-    if (twitchInput && twitch?.platform !== 'Twitch') { setAddError('Twitch 채널 또는 영상 주소를 입력해 주세요.'); return; }
-    await change(editing ? 'PUT' : 'POST', editing, {name, tournament:String(fields.get('tournament') ?? '').trim(), url:source?.url, twitch_url:twitch?.url,
+    if (twitchInput && (!twitch || twitch.platform === source?.platform)) { setAddError('추가 주소에는 다른 플랫폼의 공식 방송 주소를 입력해 주세요.'); return; }
+    const sources = [source,twitch];
+    await change(editing ? 'PUT' : 'POST', editing, {name, tournament:String(fields.get('tournament') ?? '').trim(), url:sources.find(item => item?.platform === 'YouTube')?.url, twitch_url:sources.find(item => item?.platform === 'Twitch')?.url,
       schedule_url:scheduleUrl, starts_at:startsAt?.toISOString()});
   }
   async function change(method: string, key: string, body?: object) {
@@ -655,14 +664,13 @@ export function AdminTournamentCatalog() {
     <button disabled={saving} onClick={() => {setEditing('');setAddError('');}}>게임 대회 추가</button>
           {editing !== null && <form key={editing} className="esports-settings" aria-label={editing ? '등록 게임 수정' : '등록 게임 추가'} onSubmit={saveGame}>
             <label>게임 이름 <input name="gameName" defaultValue={editedGame?.name} readOnly={!!editing} required maxLength={80} disabled={saving} /></label>
-            <label>대회명 (선택) <input name="tournament" maxLength={120} defaultValue={editedGame?.tournament} placeholder="예: 콜 오브 듀티 리그" disabled={saving} /></label>
             <div className="schedule-link-field">
-              <label htmlFor="esports-schedule-url">경기 일정 링크 (선택)</label>
+              <label htmlFor="esports-schedule-url">공식 경기 일정 주소</label>
               <details>
                 <summary aria-label="경기 일정 링크 등록 방법" title="경기 일정 링크 등록 방법">ⓘ</summary>
                 <ol>
                   <li>대회 공식 사이트에서 경기 날짜와 시간이 표시된 일정 페이지를 여세요. ‘캘린더 구독’이나 ‘iCal’이 있다면 공개 .ics 링크를 복사하세요.</li>
-                  <li>https://로 시작하는 주소를 아래 칸에 붙여 넣으세요. 예를 들어 콜 오브 듀티 리그는 <a href="https://www.callofdutyleague.com/en-us/schedule" target="_blank" rel="noreferrer">공식 일정 페이지</a> 주소를 그대로 사용하면 됩니다. YouTube·Twitch 주소는 각각의 방송 칸에 입력하세요.</li>
+                  <li>https://로 시작하는 주소를 아래 칸에 붙여 넣으세요. 예를 들어 콜 오브 듀티 리그는 <a href="https://www.callofdutyleague.com/en-us/schedule" target="_blank" rel="noreferrer">공식 일정 페이지</a> 주소를 그대로 사용하면 됩니다. 공식 방송 주소 칸에는 YouTube 또는 Twitch 주소를 입력하세요.</li>
                   <li>저장 후 회원이 해당 게임을 관심 종목으로 선택하면 ‘오늘의 경기 일정’에서 한국 시간 기준 당일 경기를 확인할 수 있습니다.</li>
                   <li>일정을 읽지 못했다면 로그인 없이 열리는 공식 일정인지 확인하세요. 일반 페이지는 구조화된 경기 정보가 있어야 합니다. 지원되는 주소가 없으면 일정 링크를 비우고 아래에 경기 시작 일시를 한국 시간으로 직접 입력하세요.</li>
                 </ol>
@@ -670,14 +678,17 @@ export function AdminTournamentCatalog() {
               <input id="esports-schedule-url" name="scheduleUrl" type="url" maxLength={2000} disabled={saving}
                 defaultValue={editedGame?.schedule_url ?? ''} placeholder="https://…" />
             </div>
+            <label>공식 방송 주소 (YouTube 또는 Twitch) <input name="gameUrl" type="url" maxLength={500}
+              defaultValue={editedGame?.url || editedGame?.twitch_url || ''} placeholder="https://www.youtube.com/@CODLeague/streams" disabled={saving} /></label>
+            <details><summary>추가 설정</summary>
+            <label>대회명 (선택) <input name="tournament" maxLength={120} defaultValue={editedGame?.tournament} placeholder="예: 콜 오브 듀티 리그" disabled={saving} /></label>
             <label>경기 시작 일시 (한국 시간) <input name="startsAt" type="datetime-local" disabled={saving}
               defaultValue={editedGame?.starts_at
                 ? new Date(Date.parse(editedGame.starts_at) + koreaOffsetMs).toISOString().slice(0, 16)
                 : ''} /></label>
-            <small>일정에 포함된 경기별 중계를 먼저 재생합니다. 중계 주소가 없는 경기에는 아래 공통 주소를 사용하므로 하나 이상 입력해 주세요.</small>
-            <label>공통 Twitch 채널·영상 주소 <input name="twitchUrl" type="url" defaultValue={editedGame?.twitch_url ?? ''} disabled={saving} /></label>
-            <label>공통 YouTube 방송 주소 <input name="gameUrl" type="url" maxLength={500} disabled={saving}
-              defaultValue={editedGame?.url ?? ''} placeholder="https://…" /></label>
+              <label>다른 플랫폼 방송 주소 (선택) <input name="twitchUrl" type="url" disabled={saving}
+                defaultValue={editedGame?.url ? editedGame.twitch_url ?? '' : ''} /></label>
+            </details>
             <div className="deal-controls">
               <button type="submit" disabled={saving}>{editing ? '변경 저장' : '추가'}</button>
               <button type="button" disabled={saving} onClick={() => { setEditing(null); setAddError(''); }}>취소</button>

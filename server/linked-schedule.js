@@ -1,3 +1,4 @@
+import { channelVideos, matchingBroadcast } from './channel-matches.js';
 import https from 'node:https';
 import { lookup } from 'node:dns/promises';
 import ipaddr from 'ipaddr.js';
@@ -145,7 +146,22 @@ function channelLiveUrl(url) {
 export async function withSchedules(settings) {
   await Promise.all(Object.values(settings.customGames).map(async game => {
     const [schedule, liveUrl] = await Promise.all([game.schedule_url ? readSchedule(game.schedule_url) : undefined, channelLiveUrl(game.url)]);
-    if (game.schedule_url) game.schedule = schedule;
+    if (game.schedule_url) {
+      game.schedule = schedule;
+      if (schedule?.some(row => !row.streams.length)) {
+        const feeds = await Promise.all([game.url, game.twitch_url].map(channel => channelVideos(channel, download)));
+        const labels = [game.name, game.tournament];
+        if (/^https:\/\/(?:www\.)?callofdutyleague\.com\//i.test(game.schedule_url)) labels.push('Call of Duty League', 'CDL');
+        game.schedule = schedule.map(row => {
+          if (row.streams.length) return row;
+          const streams = feeds.map(videos => matchingBroadcast(row, videos, labels)).filter(Boolean);
+          for (const direct of [game.url,game.twitch_url]) {
+            if (direct && /\/watch\?|\/videos\//.test(direct)) streams.push(direct);
+          }
+          return {...row, streams};
+        });
+      }
+    }
     if (liveUrl) game.live_url = liveUrl;
   }));
   return settings;
