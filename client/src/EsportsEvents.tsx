@@ -350,7 +350,6 @@ export function EsportsEvents({ member }: { member: string | null }) {
   return (
     <section className="esports" aria-labelledby="esports-heading">
       <h2 id="esports-heading">대회·방송</h2>
-      <small>GameInfo에서는 유튜브와 트위치에서만 대회를 중계합니다.</small>
       <EsportsBoard key={member ?? 'guest'} member={member} featured={featured} matches={matches} now={checkedAt}
         schedule={schedule} refresh={() => setAttempt(current => current + 1)} />
     </section>
