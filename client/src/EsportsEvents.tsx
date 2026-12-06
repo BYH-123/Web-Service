@@ -3,6 +3,7 @@ import { useEffect, useId, useState, useRef } from 'react';
 import type { FormEvent } from 'react';
 
 type EsportsEvent = {
+  user_registered?: boolean;
   slug: string;
   game: string;
   title: string;
@@ -81,10 +82,16 @@ function broadcastSource(watchUrl: string | null): BroadcastSource | null {
       embed: `https://www.youtube-nocookie.com/embed/${youtubeId}?autoplay=1&mute=1&enablejsapi=1&origin=${encodeURIComponent(location.origin)}`,
     };
   }
+  if (['www.twitch.tv','twitch.tv','m.twitch.tv'].includes(url.hostname)) {
+    const path = url.pathname.replace(/\/$/, '');
+    const vod = path.match(/^\/videos\/(\d+)$/)?.[1];
+    if (vod || /^\/[a-z0-9_]{1,25}$/i.test(path)) return { platform: 'Twitch', url: 'https://www.twitch.tv' + path,
+      embed: 'https://player.twitch.tv/?' + (vod ? 'video=v' + vod : 'channel=' + path.slice(1)) + '&parent=' + encodeURIComponent(location.hostname) + '&autoplay=true&muted=true' };
+  }
   const path = url.pathname.replace(/\/$/, '');
   if (['www.youtube.com', 'youtube.com', 'm.youtube.com'].includes(url.hostname) &&
       /^\/(?:@(?:[\w.-]|%[\da-f]{2})+|(?:channel|c|user)\/[\w.-]+)(?:\/(?:live|streams))?$/i.test(path)) {
-    const channel = path.match(/^\/channel\/(UC[\w-]{22})\/live$/)?.[1];
+    const channel = path.match(/^\/channel\/(UC[\w-]{22})(?:\/(?:streams|live))?$/)?.[1];
     return { platform: 'YouTube', url: `https://www.youtube.com${path}`,
       embed: channel ? `https://www.youtube-nocookie.com/embed/live_stream?channel=${channel}&autoplay=1&mute=1&enablejsapi=1&origin=${encodeURIComponent(location.origin)}` : undefined };
   }
@@ -132,7 +139,8 @@ function Broadcast({ title, sources, eventUrl }: { title: string; sources: Broad
   const frame = useRef<HTMLIFrameElement>(null);
   const playerId = useId();
   const playable = sources.filter(item => item.embed && !failed.includes(item.url));
-  const current = playable[0] ?? [...sources].reverse().find(item => item.embed);
+  const [preferred, setPreferred] = useState('');
+  const current = playable.find(item => item.url === preferred) ?? playable[0] ?? [...sources].reverse().find(item => item.embed);
   const source = current?.url;
   const embed = current?.embed;
   useEffect(() => {
@@ -214,14 +222,15 @@ function Broadcast({ title, sources, eventUrl }: { title: string; sources: Broad
   return <>
     {embed && <iframe ref={frame} id={playerId} key={embed + retry} className="esports-player" src={embed} title={title} allow="autoplay; fullscreen" allowFullScreen />}
     {current && !playable.length && <button onClick={() => { setFailed([]); setRetry(value => value + 1); }}>중계 다시 재생</button>}
-    {current && playable.length > 1 && <button onClick={() => setFailed(previous => [...previous,current.url])}>다른 중계로 전환</button>}
+    {sources.filter(item => item.embed).map(item => <button key={item.url} type="button" aria-pressed={item.url === source}
+      onClick={() => { setPreferred(item.url); setFailed(previous => previous.filter(url => url !== item.url)); }}>{item.platform}</button>)}
     {!embed && <p>{sources.length ? '아래 링크에서 중계를 시청할 수 있어요.' : '경기 데이터에 중계 주소가 아직 제공되지 않았어요.'}</p>}
     {sources.map(item => <SourceLink key={item.url} source={item} />)}
     {!sources.length && eventUrl && <a href={eventUrl} target="_blank" rel="noopener noreferrer">공식 일정 보기 ↗</a>}
   </>;
 }
 
-type CustomGame = { schedule_url?: string; schedule?: { title: string; starts_at: string }[] | null; name: string; url?: string | null; starts_at?: string | null };
+type CustomGame = { live_url?: string; twitch_url?: string; schedule_url?: string; schedule?: { title: string; starts_at: string }[] | null; name: string; url?: string | null; starts_at?: string | null };
 type Settings = {
   games?: string[];
   selectedGames?: string[];
@@ -268,7 +277,14 @@ function EventCard({ card, matches, now, fallback }: {
   const event = match ?? card;
   const sources = eventSources(event);
   const eventUrl = event.event_url && !/(^|\.)chzzk\.naver\.com\.?$/i.test((URL.canParse(event.event_url) ? new URL(event.event_url).hostname : '')) ? event.event_url : null;
-  const mayPlay = canOpenBroadcast(event, now) ||
+  if (event.game === '오버워치' && (!sources.length || event.live)) {
+    for (const url of [officialChannels['오버워치'], 'https://www.twitch.tv/ow_esports']) {
+      const extra = broadcastSource(url);
+      if (extra && !sources.some(item => item.url === extra.url)) sources.push(extra);
+    }
+    sources.sort((a,b) => Number(b.platform === 'YouTube') - Number(a.platform === 'YouTube'));
+  }
+  const mayPlay = card.user_registered || event.game === '오버워치' || canOpenBroadcast(event, now) ||
     ((event.kind !== 'match' || event.status === 'finished') &&
       sources.some(source => source.platform === 'YouTube' && source.embed && !source.embed.includes('/embed/live_stream?')));
   return (
@@ -339,7 +355,7 @@ export function EsportsEvents({ member }: { member: string | null }) {
   return (
     <section className="esports" aria-labelledby="esports-heading">
       <h2 id="esports-heading">대회·방송</h2>
-      <small>GameInfo에서는 유튜브 중계만 재생할 수 있어요.</small>
+      <small>GameInfo에서는 유튜브와 트위치 중계를 선택해 볼 수 있어요.</small>
       <EsportsBoard key={member ?? 'guest'} member={member} featured={featured} matches={matches} now={checkedAt}
         schedule={schedule} refresh={() => setAttempt(current => current + 1)} />
     </section>
@@ -448,7 +464,7 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
       setAddError('게임 이름을 입력해 주세요.');
       return;
     }
-    if (url && (!source || source.url.length > 500)) {
+    if (url && (source?.platform !== 'YouTube' || source.url.length > 500)) {
       setAddError('YouTube의 영상·방송·채널 주소를 입력해 주세요.');
       return;
     }
@@ -465,7 +481,10 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
     const scheduleUrl = String(fields.get('scheduleUrl') ?? '').trim();
     if (scheduleUrl && !scheduleUrl.startsWith('https://')) { setAddError('HTTPS 경기 일정 링크를 입력해 주세요.'); return; }
     if (!scheduleUrl && !startsAt && !editing) { setAddError('경기 시작 일시 또는 일정 링크를 입력해 주세요.'); return; }
-    const newGame = { name, schedule_url: scheduleUrl, url: source?.url ?? null, starts_at: startsAt?.toISOString(), selectIfRoom: true };
+    const twitchInput = String(fields.get('twitchUrl') ?? '').trim();
+    const twitch = broadcastSource(twitchInput);
+    if (twitchInput && twitch?.platform !== 'Twitch') { setAddError('Twitch 채널 또는 영상 주소를 입력해 주세요.'); return; }
+    const newGame = { name, twitch_url: twitch?.url, schedule_url: scheduleUrl, url: source?.url ?? null, starts_at: startsAt?.toISOString(), selectIfRoom: true };
     setSaving(true);
     try {
       const response = await fetch('/api/me/esports/games' + (editing ? '/' + encodeURIComponent('custom:' + editing) : ''), {
@@ -520,15 +539,15 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
       ? gameKey(match.game) === gameKey(registered.name)
       : match.game === id);
     listedMatches.push(...matching.map(match => registered
-      ? { ...match, watch_url: match.watch_url ?? registered.url ?? null } : match));
+      ? { ...match, user_registered:true, streams: [...(match.streams ?? []), ...[registered.live_url ?? registered.url, registered.twitch_url].filter((s): s is string => !!s)], watch_url: match.watch_url ?? registered.url ?? null } : match));
     for (const row of registered?.schedule ?? []) {
       if (!registered || listedMatches.some(match => match.game === registered.name && match.title === row.title && match.starts_at === row.starts_at)) continue;
-      listedMatches.push({ slug: JSON.stringify([id, row.title, row.starts_at]), title: row.title, game: registered.name,
-        starts_at: row.starts_at, kind: 'match', status: 'not_started', watch_url: registered.url ?? null, event_url: registered.schedule_url ?? null });
+      listedMatches.push({ user_registered:true, slug: JSON.stringify([id, row.title, row.starts_at]), title: row.title, game: registered.name,
+        starts_at: row.starts_at, kind: 'match', status: 'not_started', streams: [registered.live_url ?? registered.url, registered.twitch_url].filter((s): s is string => !!s), watch_url: registered.url ?? null, event_url: registered.schedule_url ?? null });
     }
     if (!registered?.schedule_url && registered?.starts_at && !matching.some(match => Date.parse(match.starts_at) === Date.parse(registered.starts_at!))) {
-      listedMatches.push({ slug: id, title: registered.name, game: registered.name, kind: 'match',
-        starts_at: registered.starts_at, watch_url: registered.url ?? null, event_url: null,
+      listedMatches.push({ user_registered:true, slug: id, title: registered.name, game: registered.name, kind: 'match',
+        starts_at: registered.starts_at, streams: [registered.live_url ?? registered.url, registered.twitch_url].filter((s): s is string => !!s), watch_url: registered.url ?? null, event_url: null,
         broadcast_available: now >= Date.parse(registered.starts_at) - broadcastLeadMs &&
           Date.parse(registered.starts_at) >= dayStart });
     }
@@ -549,7 +568,7 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
       || today.find(event => Date.parse(event.starts_at) >= now) || events[0]) : undefined;
   const fallback = selectedGame && Object.hasOwn(officialChannels, selectedGame)
     ? broadcastSource(officialChannels[selectedGame]) : null;
-  const customSource = broadcastSource(custom?.url ?? null);
+  const customSources = [custom?.live_url ?? custom?.url, custom?.twitch_url].map(url => broadcastSource(url ?? null)).filter((s): s is BroadcastSource => !!s);
 
   return (
     <>
@@ -625,11 +644,12 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
             <label>게임 이름 <input name="gameName" defaultValue={editedGame?.name} required maxLength={80} disabled={saving} /></label>
             <label>경기 일정 링크 (선택) <input name="scheduleUrl" type="url" maxLength={2000} disabled={saving}
               defaultValue={editedGame?.schedule_url ?? ''} placeholder="https://…" /></label>
-            <small>iCalendar(.ics) 또는 구조화된 경기 정보가 있는 대회 페이지를 지원합니다.</small>
+            <small>콜 오브 듀티 리그 공식 일정, iCalendar(.ics) 또는 구조화된 경기 정보가 있는 대회 페이지를 지원합니다.</small>
             <label>경기 시작 일시 (한국 시간) <input name="startsAt" type="datetime-local" disabled={saving}
               defaultValue={editedGame?.starts_at
                 ? new Date(Date.parse(editedGame.starts_at) + koreaOffsetMs).toISOString().slice(0, 16)
                 : editing ? '' : new Date(Date.now() + koreaOffsetMs).toISOString().slice(0, 16)} /></label>
+            <label>Twitch 채널·영상 주소 (선택) <input name="twitchUrl" type="url" defaultValue={editedGame?.twitch_url ?? ''} disabled={saving} /></label>
             <label>YouTube 방송 주소 (선택) <input name="gameUrl" type="url" maxLength={500} disabled={saving}
               defaultValue={editedGame?.url ?? ''} placeholder="https://…" /></label>
             <div className="deal-controls">
@@ -656,12 +676,11 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
       {custom && !card && <div className="game esports-event-card">
         <h3>{custom.name}</h3>
         {!custom.schedule_url && custom.starts_at && <p>등록한 경기 시작 {dateTime.format(new Date(custom.starts_at))} (KST)</p>}
-        {customSource && (custom.starts_at ? <SourceLink source={customSource} /> :
-          <Broadcast key={selectedGame} title={custom.name + ' 중계'} sources={[customSource]} />)}
+        {!!customSources.length && <Broadcast key={selectedGame} title={custom.name + ' 중계'} sources={customSources} />}
       </div>}
       {!card && !custom && fallback && <div className="game esports-event-card">
         <h3>{selectedGame}</h3>
-        <SourceLink source={fallback} directory />
+         {selectedGame === '오버워치' ? <Broadcast title="오버워치 공식 중계" sources={[fallback, broadcastSource('https://www.twitch.tv/ow_esports')!]} /> : <SourceLink source={fallback} directory />}
       </div>}
       {(!member || savedGames.length > 0) && <section className="esports-schedule" aria-labelledby="esports-schedule-heading">
         <div className="esports-schedule-header">

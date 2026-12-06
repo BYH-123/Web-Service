@@ -36,7 +36,7 @@ async function download(input, redirects = 0) {
   return result.body;
 }
 
-export function parseSchedule(body) {
+export function parseSchedule(body, url) {
   const rows = new Map();
   function add(title, date) {
     if (typeof title !== 'string' || !title.trim() || typeof date !== 'string') return;
@@ -55,6 +55,19 @@ export function parseSchedule(body) {
     }
   } else {
     const $ = load(body);
+    if (url && /^(www\.)?callofdutyleague\.com$/.test(new URL(url).hostname)) {
+      const data = JSON.parse($('#__NEXT_DATA__').text() || '{}');
+      function collect(node) {
+        if (!node || typeof node !== 'object') return;
+        const teams = node.competitors;
+        if (Array.isArray(teams) && teams.length === 2 && Number.isFinite(node.date?.startTime)) {
+          add(teams.map(team => team.longName || team.shortName || 'TBD').join(' vs '),
+            new Date(node.date.startTime * 1000).toISOString());
+        }
+        Object.values(node).forEach(collect);
+      }
+      collect(data.props?.pageProps?.blocks);
+    }
     function visit(node) {
       if (!node || typeof node !== 'object') return;
       if ([node['@type']].flat().some(type => typeof type === 'string' && /Event$/.test(type))) {
@@ -78,7 +91,7 @@ function read(url) {
   if (existing && now < existing.until) return existing.promise;
   if (cache.size >= 256) cache.delete(cache.keys().next().value);
   const until = Math.floor((now + 9 * 3600000) / 86400000 + 1) * 86400000 - 9 * 3600000;
-  const entry = { until, promise: download(url).then(parseSchedule).catch(() => {
+  const entry = { until, promise: download(url).then(body => parseSchedule(body, url)).catch(() => {
     entry.until = Math.min(until, Date.now() + 60000);
     return null;
   }) };
@@ -86,9 +99,28 @@ function read(url) {
   return entry.promise;
 }
 
+const channels = new Map();
+function channelLiveUrl(url) {
+  if (!/^https:\/\/www\.youtube\.com\/(?:@|c\/|user\/)/.test(url ?? '')) return null;
+  const cached = channels.get(url);
+  if (cached && cached.until > Date.now()) return cached.promise;
+  if (channels.size >= 256) channels.delete(channels.keys().next().value);
+  const entry = { until: Date.now() + 86400000 };
+  entry.promise = download(url).then(html => {
+    const id = html.match(/"externalId"\s*:\s*"(UC[\w-]{22})"/)?.[1]
+      ?? load(html)('meta[itemprop="channelId"]').attr('content');
+    if (!/^UC[\w-]{22}$/.test(id ?? '')) throw Error('Unknown channel');
+    return 'https://www.youtube.com/channel/' + id + '/live';
+  }).catch(() => { entry.until = Date.now() + 60000; return null; });
+  channels.set(url, entry);
+  return entry.promise;
+}
+
 export async function withSchedules(settings) {
   await Promise.all(Object.values(settings.customGames).map(async game => {
-    if (game.schedule_url) game.schedule = await read(game.schedule_url);
+    const [schedule, liveUrl] = await Promise.all([game.schedule_url ? read(game.schedule_url) : undefined, channelLiveUrl(game.url)]);
+    if (game.schedule_url) game.schedule = schedule;
+    if (liveUrl) game.live_url = liveUrl;
   }));
   return settings;
 }

@@ -78,7 +78,7 @@ function Manager({section,targetId}:{section:Section;targetId:string}) {
         let result:Row[];
         if (section === 'esports') {
           const [featured,schedule] = await Promise.all([read('/api/esports-events'),read('/api/esports-events?today=1&schedule=1')]);
-          result = [...featured,...schedule.matches];
+          result = [...featured,...schedule.matches.filter((row:Row) => games.includes(String(row.game)))];
         } else if (section === 'deals') {
           const data = await read('/api/deals?catalog=1');
           if (controller.signal.aborted) return;

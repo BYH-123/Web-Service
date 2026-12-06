@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 const fields = {
   upcoming: { image_url:'image', title:'text', source_url:'url', releases:'releases' },
   deals: { image_url:'image', title:'text', product_url:'url', original_price:'price', sale_price:'price', discount_percent:'percent', price_note:'optional', ends_at:'optionalTime' },
-  esports: { title:'text', game:'text', watch_url:'esportsUrl', event_url:'esportsUrl', starts_at:'time' },
+  esports: { removed:'removed', twitch_url:'esportsUrl', title:'text', game:'text', watch_url:'esportsUrl', event_url:'esportsUrl', starts_at:'time' },
   news: { title:'text', summary:'optional', category:'text', source_name:'text', source_url:'url' },
 };
 const identity = {
@@ -19,6 +19,7 @@ function validDate(v) {
 }
 function valid(type, v) {
   switch (type) {
+    case 'removed': return v === true;
     case 'text': return typeof v === 'string' && !!v.trim() && v.length <= 250;
     case 'optional': return typeof v === 'string' && v.length <= 3000;
     case 'esportsUrl': return v === null || valid('url', v) && !/(^|\.)chzzk\.naver\.com\.?$/i.test(new URL(v).hostname);
@@ -112,7 +113,8 @@ export function mountAdmin(app, pool, requireMember, getSession) {
       if (patch?.image_url === null) edited.image_url = row.image_url;
       if (section === 'upcoming' && patch?.releases) edited.manual_releases = true;
       if (section === 'esports' && patch && 'watch_url' in patch) edited.streams = patch.watch_url ? [patch.watch_url] : [];
+      if (section === 'esports' && edited.twitch_url) edited.streams = [...(edited.streams ?? []), edited.twitch_url];
       return edited;
-    });
+    }).filter(row => section !== 'esports' || !row.removed);
   };
 }

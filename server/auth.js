@@ -38,12 +38,14 @@ function parseCustomGame(body) {
           !parsed.search && !parsed.hash && youtubeChannelPath.test(parsed.pathname)))) return null;
     watchUrl = parsed.href;
   }
+  const twitch = body.twitch_url || null;
+  if (twitch && (typeof twitch !== 'string' || !/^https:\/\/(?:www\.)?twitch\.tv\/(?:[a-z0-9_]{1,25}|videos\/\d+)\/?$/i.test(twitch))) return null;
   const startsAt = body.starts_at;
   if (startsAt !== undefined && (typeof startsAt !== 'string' || !Number.isFinite(Date.parse(startsAt)) ||
       new Date(startsAt).toISOString() !== startsAt)) return null;
   const link = body.schedule_url ? scheduleUrl(body.schedule_url) : null;
   if (body.schedule_url && !link) return null;
-  return { name: name.trim(), schedule_url: link, url: watchUrl, starts_at: startsAt ?? null };
+  return { name: name.trim(), schedule_url: link, twitch_url: twitch, url: watchUrl, starts_at: startsAt ?? null };
 }
 
 function parseEsportsPreferences(body) {
