@@ -67,6 +67,17 @@ export function ReportInbox({edit}:{edit:(section:ImageSection,id:string)=>void}
     } catch {setError('처리 상태를 저장하지 못했습니다. 다시 시도해 주세요.');}
     finally {setSaving('');}
   }
+  async function removeReport(id:string) {
+    if (!window.confirm(`#${id} 신고·문의를 삭제할까요? 삭제하면 복구할 수 없습니다.`)) return;
+    setSaving(id);setError('');
+    try {
+      const response = await fetch('/api/admin/reports/'+id,{method:'DELETE'});
+      if (!response.ok && response.status!==404) throw Error();
+      if (rows.length===1 && pages.length>1) setPages(p=>p.slice(0,-1));
+      setRevision(n=>n+1);
+    } catch {setError('삭제하지 못했습니다. 다시 시도해 주세요.');}
+    finally {setSaving('');}
+  }
   return <section><h2>신고·문의함</h2><button onClick={()=>setRevision(n=>n+1)}>새로고침</button>
     {state==='loading'?<p role="status">불러오는 중입니다.</p>:state==='error'?<p role="alert">문의 목록을 불러오지 못했습니다.</p>:<>
     {!rows.length && <p>접수된 문의가 없습니다.</p>}
@@ -77,6 +88,7 @@ export function ReportInbox({edit}:{edit:(section:ImageSection,id:string)=>void}
       <label>처리 상태 <select value={r.status} disabled={!!saving} onChange={e=>void update(r.id,e.target.value as Report['status'])}>
       {Object.entries(statuses).map(([key,name])=><option key={key} value={key}>{name}</option>)}</select></label>
       {r.item_id && (r.section==='upcoming'||r.section==='deals') && <button onClick={()=>edit(r.section as ImageSection,r.item_id!)}>해당 카드 이미지 수정</button>}
+      <button disabled={!!saving} onClick={()=>void removeReport(r.id)} aria-label={`#${r.id} 신고·문의 삭제`}>삭제</button>
     </article>)}
     {error && <p role="alert">{error}</p>}
     {pages.length>1 && <button onClick={()=>setPages(p=>p.slice(0,-1))}>이전</button>}

@@ -4,6 +4,7 @@ html{scroll-padding-top:1rem}
 body{background:var(--bg);color:var(--ink);font:15px/1.55 system-ui,sans-serif}
 main{max-width:1480px;padding:0 clamp(12px,3vw,46px) 32px}
 .mast{display:flex;align-items:center;gap:2rem;min-height:68px;flex-wrap:wrap;border-bottom:1px solid var(--line);margin-bottom:16px;padding:10px 0}
+.site-intro{display:block;color:var(--muted);font-size:.8rem;line-height:1.5}
 .brand{font-size:1.85rem;font-weight:850;letter-spacing:-.06em;color:white;text-decoration:none}
 .brand span,a,.game a{color:var(--accent)}
 .mast nav,.region-tabs{display:flex;gap:6px;flex-wrap:wrap}
