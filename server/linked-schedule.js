@@ -36,13 +36,36 @@ async function download(input, redirects = 0) {
   return result.body;
 }
 
+function broadcastLinks(values) {
+  const links = new Set();
+  for (const text of values.flat(Infinity)) {
+    if (typeof text !== 'string') continue;
+    for (const [candidate] of text.matchAll(/https:\/\/[^\s<>"\\]+/gi)) {
+      const url = URL.parse(candidate.replace(/[.,;)]+$/, ''));
+      if (!url || url.username || url.password || url.port) continue;
+      const host = url.hostname.replace(/^(www\.|m\.)/, '');
+      if (host === 'twitch.tv' && /^\/(?:[a-z0-9_]{1,25}|videos\/\d+)\/?$/i.test(url.pathname)) {
+        links.add('https://www.twitch.tv' + url.pathname);
+      } else if (host === 'youtu.be' || host === 'youtube.com' || host === 'youtube-nocookie.com') {
+        const id = host === 'youtu.be' ? url.pathname.slice(1) :
+          url.pathname === '/watch' ? url.searchParams.get('v') : url.pathname.match(/^\/(?:embed|live|shorts)\/([\w-]+)\/?$/)?.[1];
+        if (/^[\w-]{11}$/.test(id ?? '')) links.add('https://www.youtube.com/watch?v=' + id);
+        else if (host === 'youtube.com' && /^\/channel\/UC[\w-]{22}(?:\/live)?\/?$/.test(url.pathname)) links.add(url.href);
+      }
+    }
+  }
+  return [...links];
+}
+
 export function parseSchedule(body, url) {
   const rows = new Map();
-  function add(title, date) {
+  function add(title, date, links = []) {
     if (typeof title !== 'string' || !title.trim() || typeof date !== 'string') return;
     const time = Date.parse(date);
     if (!Number.isFinite(time)) return;
-    rows.set(title + time, { title: title.trim(), starts_at: new Date(time).toISOString() });
+    const key = title.trim() + time;
+    const streams = [...new Set([...(rows.get(key)?.streams ?? []), ...broadcastLinks(links)])];
+    rows.set(key, { title: title.trim(), starts_at: new Date(time).toISOString(), streams });
   }
   if (body.includes('BEGIN:VCALENDAR')) {
     for (const [,event] of body.replace(/\r?\n[ \t]/g, '').matchAll(/BEGIN:VEVENT([\s\S]*?)END:VEVENT/g)) {
@@ -51,7 +74,7 @@ export function parseSchedule(body, url) {
       if (!start) continue;
       const [,zone,y,m,d,h,min,sec,z] = start;
       if (zone && !['Asia/Seoul','UTC','Asia/Tokyo'].includes(zone)) continue;
-      add(title, y+'-'+m+'-'+d+'T'+h+':'+min+':'+sec+(z || (zone === 'UTC' ? 'Z' : '+09:00')));
+      add(title, y+'-'+m+'-'+d+'T'+h+':'+min+':'+sec+(z || (zone === 'UTC' ? 'Z' : '+09:00')), [event]);
     }
   } else {
     const $ = load(body);
@@ -62,7 +85,7 @@ export function parseSchedule(body, url) {
         const teams = node.competitors;
         if (Array.isArray(teams) && teams.length === 2 && Number.isFinite(node.date?.startTime)) {
           add(teams.map(team => team.longName || team.shortName || 'TBD').join(' vs '),
-            new Date(node.date.startTime * 1000).toISOString());
+            new Date(node.date.startTime * 1000).toISOString(), [node.watchUrl, node.streamUrl]);
         }
         Object.values(node).forEach(collect);
       }
@@ -72,7 +95,10 @@ export function parseSchedule(body, url) {
       if (!node || typeof node !== 'object') return;
       if ([node['@type']].flat().some(type => typeof type === 'string' && /Event$/.test(type))) {
         const date = node.startDate;
-        if (typeof date === 'string' && date.includes('T')) add(node.name, /(?:Z|[+-]\d\d:?\d\d)$/i.test(date) ? date : date+'+09:00');
+        const media = [node.video, node.location, node.subjectOf, node.potentialAction].flat().filter(Boolean);
+        const links = [node.url, node.description, ...media.flatMap(item => typeof item === 'string' ? [item] :
+          [item.url, item.embedUrl, item.contentUrl, item.target?.urlTemplate, item.target])];
+        if (typeof date === 'string' && date.includes('T')) add(node.name, /(?:Z|[+-]\d\d:?\d\d)$/i.test(date) ? date : date+'+09:00', links);
       }
       Object.values(node).forEach(visit);
     }
@@ -85,7 +111,7 @@ export function parseSchedule(body, url) {
 }
 
 const cache = new Map();
-function read(url) {
+export function readSchedule(url) {
   const now = Date.now();
   const existing = cache.get(url);
   if (existing && now < existing.until) return existing.promise;
@@ -118,9 +144,24 @@ function channelLiveUrl(url) {
 
 export async function withSchedules(settings) {
   await Promise.all(Object.values(settings.customGames).map(async game => {
-    const [schedule, liveUrl] = await Promise.all([game.schedule_url ? read(game.schedule_url) : undefined, channelLiveUrl(game.url)]);
+    const [schedule, liveUrl] = await Promise.all([game.schedule_url ? readSchedule(game.schedule_url) : undefined, channelLiveUrl(game.url)]);
     if (game.schedule_url) game.schedule = schedule;
     if (liveUrl) game.live_url = liveUrl;
   }));
   return settings;
+}
+
+export function startCatalogRefresh(catalog) {
+  async function refresh() {
+    try {
+      await withSchedules({ customGames: await catalog() });
+    } catch (error) {
+      console.warn('대회 일정 갱신 실패', error.message);
+    } finally {
+      const day = 86400000;
+      const untilMidnight = day - (Date.now() + 9 * 3600000) % day;
+      setTimeout(refresh, untilMidnight).unref();
+    }
+  }
+  void refresh();
 }

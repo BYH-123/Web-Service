@@ -1,3 +1,4 @@
+import { readSchedule } from './linked-schedule.js';
 import { mountReports } from './support-reports.js';
 import express from 'express';
 import { createHash } from 'node:crypto';
@@ -57,6 +58,11 @@ export function mountAdmin(app, pool, requireMember, getSession, {catalog, catal
     const key = gameKey(game.name);
     if (selectableEsportsGames.some(name => gameKey(name) === key)) return res.sendStatus(409);
     if (req.method === 'PUT' && req.params.key !== key) return res.sendStatus(400);
+    const schedule = game.schedule_url ? await readSchedule(game.schedule_url) : null;
+    if (game.schedule_url && !schedule) return res.status(422).json({message:'이 링크에서 경기 일정을 읽을 수 없습니다. 공개 iCalendar 또는 지원되는 공식 일정 주소를 입력하거나, 링크를 비우고 경기 시작 일시를 입력해 주세요.'});
+    if (!game.url && !game.twitch_url && (!schedule || schedule.some(row => !row.streams?.length))) {
+      return res.status(422).json({message:'경기별 중계 주소가 없는 일정입니다. 공통 YouTube 또는 Twitch 중계 주소를 하나 이상 입력해 주세요.'});
+    }
     const result = req.method === 'POST'
       ? await pool.query('insert into game_auth.content_edits(section,item_id,patch) values($1,$2,$3) on conflict do nothing', [catalogSection,key,game])
       : await pool.query('update game_auth.content_edits set patch=$3 where section=$1 and item_id=$2', [catalogSection,key,game]);

@@ -224,7 +224,7 @@ function Broadcast({ title, sources, eventUrl }: { title: string; sources: Broad
   </>;
 }
 
-type CustomGame = { live_url?: string; twitch_url?: string; schedule_url?: string; schedule?: { title: string; starts_at: string }[] | null; name: string; url?: string | null; starts_at?: string | null };
+type CustomGame = { tournament?: string; live_url?: string; twitch_url?: string; schedule_url?: string; schedule?: { title: string; starts_at: string; streams?: string[] }[] | null; name: string; url?: string | null; starts_at?: string | null };
 type Settings = {
   games?: string[];
   selectedGames?: string[];
@@ -446,12 +446,17 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
     listedMatches.push(...matching.map(match => registered
       ? { ...match, user_registered:true, streams: [...(match.streams ?? []), ...[registered.live_url ?? registered.url, registered.twitch_url].filter((s): s is string => !!s)], watch_url: match.watch_url ?? registered.url ?? null } : match));
     for (const row of registered?.schedule ?? []) {
-      if (!registered || listedMatches.some(match => match.game === registered.name && match.title === row.title && match.starts_at === row.starts_at)) continue;
+      if (!registered) continue;
+      const existing = listedMatches.find(match => gameKey(match.game) === gameKey(registered.name) && match.title === row.title && Date.parse(match.starts_at) === Date.parse(row.starts_at));
+      if (existing) {
+        if (row.streams?.length) { existing.streams = row.streams; existing.watch_url = null; }
+        continue;
+      }
       listedMatches.push({ user_registered:true, slug: JSON.stringify([id, row.title, row.starts_at]), title: row.title, game: registered.name,
-        starts_at: row.starts_at, kind: 'match', status: 'not_started', streams: [registered.live_url ?? registered.url, registered.twitch_url].filter((s): s is string => !!s), watch_url: registered.url ?? null, event_url: registered.schedule_url ?? null });
+        starts_at: row.starts_at, league: registered.tournament, kind: 'match', status: 'not_started', streams: row.streams?.length ? row.streams : [registered.live_url ?? registered.url, registered.twitch_url].filter((s): s is string => !!s), watch_url: row.streams?.length ? null : registered.url ?? null, event_url: registered.schedule_url ?? null });
     }
     if (!registered?.schedule_url && registered?.starts_at && !matching.some(match => Date.parse(match.starts_at) === Date.parse(registered.starts_at!))) {
-      listedMatches.push({ user_registered:true, slug: id, title: registered.name, game: registered.name, kind: 'match',
+      listedMatches.push({ user_registered:true, slug: id, title: registered.tournament || registered.name, game: registered.name, kind: 'match',
         starts_at: registered.starts_at, streams: [registered.live_url ?? registered.url, registered.twitch_url].filter((s): s is string => !!s), watch_url: registered.url ?? null, event_url: null,
         broadcast_available: now >= Date.parse(registered.starts_at) - broadcastLeadMs &&
           Date.parse(registered.starts_at) >= dayStart });
@@ -624,7 +629,7 @@ export function AdminTournamentCatalog() {
     const twitchInput = String(fields.get('twitchUrl') ?? '').trim();
     const twitch = broadcastSource(twitchInput);
     if (twitchInput && twitch?.platform !== 'Twitch') { setAddError('Twitch 채널 또는 영상 주소를 입력해 주세요.'); return; }
-    await change(editing ? 'PUT' : 'POST', editing, {name, url:source?.url, twitch_url:twitch?.url,
+    await change(editing ? 'PUT' : 'POST', editing, {name, tournament:String(fields.get('tournament') ?? '').trim(), url:source?.url, twitch_url:twitch?.url,
       schedule_url:scheduleUrl, starts_at:startsAt?.toISOString()});
   }
   async function change(method: string, key: string, body?: object) {
@@ -634,6 +639,7 @@ export function AdminTournamentCatalog() {
       const response = await fetch(endpoint + (key ? '/' + encodeURIComponent(key) : ''), {
         method, headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)
       });
+      if (response.status === 422) throw Error((await response.json()).message);
       if (!response.ok) throw Error(response.status === 409 ? '이미 등록한 종목입니다.' : '대회 변경을 저장하지 못했습니다.');
       setEditing(null);
       reload(value => value + 1);
@@ -649,6 +655,7 @@ export function AdminTournamentCatalog() {
     <button disabled={saving} onClick={() => {setEditing('');setAddError('');}}>게임 대회 추가</button>
           {editing !== null && <form key={editing} className="esports-settings" aria-label={editing ? '등록 게임 수정' : '등록 게임 추가'} onSubmit={saveGame}>
             <label>게임 이름 <input name="gameName" defaultValue={editedGame?.name} readOnly={!!editing} required maxLength={80} disabled={saving} /></label>
+            <label>대회명 (선택) <input name="tournament" maxLength={120} defaultValue={editedGame?.tournament} placeholder="예: 콜 오브 듀티 리그" disabled={saving} /></label>
             <div className="schedule-link-field">
               <label htmlFor="esports-schedule-url">경기 일정 링크 (선택)</label>
               <details>
@@ -667,8 +674,9 @@ export function AdminTournamentCatalog() {
               defaultValue={editedGame?.starts_at
                 ? new Date(Date.parse(editedGame.starts_at) + koreaOffsetMs).toISOString().slice(0, 16)
                 : ''} /></label>
-            <label>Twitch 채널·영상 주소 (선택) <input name="twitchUrl" type="url" defaultValue={editedGame?.twitch_url ?? ''} disabled={saving} /></label>
-            <label>YouTube 방송 주소 (선택) <input name="gameUrl" type="url" maxLength={500} disabled={saving}
+            <small>일정에 포함된 경기별 중계를 먼저 재생합니다. 중계 주소가 없는 경기에는 아래 공통 주소를 사용하므로 하나 이상 입력해 주세요.</small>
+            <label>공통 Twitch 채널·영상 주소 <input name="twitchUrl" type="url" defaultValue={editedGame?.twitch_url ?? ''} disabled={saving} /></label>
+            <label>공통 YouTube 방송 주소 <input name="gameUrl" type="url" maxLength={500} disabled={saving}
               defaultValue={editedGame?.url ?? ''} placeholder="https://…" /></label>
             <div className="deal-controls">
               <button type="submit" disabled={saving}>{editing ? '변경 저장' : '추가'}</button>

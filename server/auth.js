@@ -1,4 +1,4 @@
-import { scheduleUrl, withSchedules } from './linked-schedule.js';
+import { scheduleUrl, startCatalogRefresh, withSchedules } from './linked-schedule.js';
 import { betterAuth } from 'better-auth';
 import { fromNodeHeaders, toNodeHandler } from 'better-auth/node';
 import express from 'express';
@@ -34,7 +34,9 @@ function parseCustomGame(body) {
       new Date(startsAt).toISOString() !== startsAt)) return null;
   const link = body.schedule_url ? scheduleUrl(body.schedule_url) : null;
   if (body.schedule_url && !link) return null;
-  return { name: name.trim(), schedule_url: link, twitch_url: twitch, url: watchUrl, starts_at: startsAt ?? null };
+  const tournament = body.tournament ?? '';
+  if (typeof tournament !== 'string' || tournament.length > 120) return null;
+  return { name: name.trim(), tournament: tournament.trim(), schedule_url: link, twitch_url: twitch, url: watchUrl, starts_at: startsAt ?? null };
 }
 
 export function mountAuth(app) {
@@ -115,6 +117,7 @@ export function mountAuth(app) {
     const { rows } = await pool.query('select item_id,patch from game_auth.content_edits where section=$1 order by item_id', [catalogSection]);
     return Object.fromEntries(rows.map(row => [row.item_id, row.patch]));
   }
+  startCatalogRefresh(catalog);
   const applyEdits = mountAdmin(app, pool, requireMember, req => auth.api.getSession({ headers: fromNodeHeaders(req.headers) }), {catalog, catalogSection, parseCustomGame, gameKey, selectableEsportsGames});
   const settingsRouter = express.Router();
   app.use('/api/admin/members/:id/settings', requireMember, requireAdmin, async (req, res, next) => {
