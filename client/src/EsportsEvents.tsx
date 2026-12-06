@@ -221,7 +221,7 @@ function Broadcast({ title, sources, eventUrl }: { title: string; sources: Broad
   </>;
 }
 
-type CustomGame = { name: string; url?: string | null; starts_at?: string | null };
+type CustomGame = { schedule_url?: string; schedule?: { title: string; starts_at: string }[] | null; name: string; url?: string | null; starts_at?: string | null };
 type Settings = {
   games?: string[];
   selectedGames?: string[];
@@ -232,7 +232,7 @@ type Settings = {
 type Schedule = { matches: EsportsEvent[]; scheduleAvailable: boolean; liveAvailable: boolean };
 
 const interestLimit = 3;
-const customGameLimit = 10;
+const customGameLimit = 3;
 const officialChannels: Record<string, string> = {
   '배틀그라운드': 'https://www.youtube.com/@pubgesportskr/live',
   '리그 오브 레전드': 'https://www.youtube.com/@lolesports/streams',
@@ -352,6 +352,7 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
 }) {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [settingsError, setSettingsError] = useState(false);
+  const koreaDay = Math.floor((now + koreaOffsetMs) / dayMs);
   const [settingsAttempt, setSettingsAttempt] = useState(0);
   const [draft, setDraft] = useState<string[] | null>(null);
   const [savingSelection, setSavingSelection] = useState(false);
@@ -378,7 +379,7 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
       if (!controller.signal.aborted) setSettingsError(true);
     });
     return () => controller.abort();
-  }, [member, settingsAttempt]);
+  }, [member, settingsAttempt, koreaDay]);
 
   const customGames = { ...settings?.customGames };
   // Older profiles can already have manually entered broadcasts.
@@ -461,7 +462,10 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
       setAddError('경기 시작 일시를 확인해 주세요.');
       return;
     }
-    const newGame = { name, url: source?.url ?? null, starts_at: startsAt?.toISOString(), selectIfRoom: true };
+    const scheduleUrl = String(fields.get('scheduleUrl') ?? '').trim();
+    if (scheduleUrl && !scheduleUrl.startsWith('https://')) { setAddError('HTTPS 경기 일정 링크를 입력해 주세요.'); return; }
+    if (!scheduleUrl && !startsAt && !editing) { setAddError('경기 시작 일시 또는 일정 링크를 입력해 주세요.'); return; }
+    const newGame = { name, schedule_url: scheduleUrl, url: source?.url ?? null, starts_at: startsAt?.toISOString(), selectIfRoom: true };
     setSaving(true);
     try {
       const response = await fetch('/api/me/esports/games' + (editing ? '/' + encodeURIComponent('custom:' + editing) : ''), {
@@ -469,7 +473,7 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
       });
       if (response.status === 409) {
         const result: { code?: string } = await response.json().catch(() => ({}));
-        setAddError(result.code === 'registration_limit' ? '직접 등록은 최대 10개까지 가능합니다.' : '이미 등록한 종목입니다.');
+        setAddError(result.code === 'registration_limit' ? '직접 등록은 최대 3개까지 가능합니다.' : '이미 등록한 종목입니다.');
         return;
       }
       if (!response.ok) throw new Error();
@@ -517,7 +521,12 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
       : match.game === id);
     listedMatches.push(...matching.map(match => registered
       ? { ...match, watch_url: match.watch_url ?? registered.url ?? null } : match));
-    if (registered?.starts_at && !matching.some(match => Date.parse(match.starts_at) === Date.parse(registered.starts_at!))) {
+    for (const row of registered?.schedule ?? []) {
+      if (!registered || listedMatches.some(match => match.game === registered.name && match.title === row.title && match.starts_at === row.starts_at)) continue;
+      listedMatches.push({ slug: JSON.stringify([id, row.title, row.starts_at]), title: row.title, game: registered.name,
+        starts_at: row.starts_at, kind: 'match', status: 'not_started', watch_url: registered.url ?? null, event_url: registered.schedule_url ?? null });
+    }
+    if (!registered?.schedule_url && registered?.starts_at && !matching.some(match => Date.parse(match.starts_at) === Date.parse(registered.starts_at!))) {
       listedMatches.push({ slug: id, title: registered.name, game: registered.name, kind: 'match',
         starts_at: registered.starts_at, watch_url: registered.url ?? null, event_url: null,
         broadcast_available: now >= Date.parse(registered.starts_at) - broadcastLeadMs &&
@@ -614,8 +623,10 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
           }}>+ 게임 추가</button>
           {editing !== null && <form key={editing} className="esports-settings" aria-label={editing ? '등록 게임 수정' : '등록 게임 추가'} onSubmit={saveGame}>
             <label>게임 이름 <input name="gameName" defaultValue={editedGame?.name} required maxLength={80} disabled={saving} /></label>
+            <label>경기 일정 링크 (선택) <input name="scheduleUrl" type="url" maxLength={2000} disabled={saving}
+              defaultValue={editedGame?.schedule_url ?? ''} placeholder="https://…" /></label>
+            <small>iCalendar(.ics) 또는 구조화된 경기 정보가 있는 대회 페이지를 지원합니다.</small>
             <label>경기 시작 일시 (한국 시간) <input name="startsAt" type="datetime-local" disabled={saving}
-              required={!editing || !!editedGame?.starts_at}
               defaultValue={editedGame?.starts_at
                 ? new Date(Date.parse(editedGame.starts_at) + koreaOffsetMs).toISOString().slice(0, 16)
                 : editing ? '' : new Date(Date.now() + koreaOffsetMs).toISOString().slice(0, 16)} /></label>
@@ -631,6 +642,7 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
       )}
         </section>
       </div>}
+      {gameOptions.some(id => (!selectedGame || selectedGame === id) && id.startsWith('custom:') && customGames[id.slice(7)]?.schedule === null) && <p role="status">등록한 링크에서 경기 일정을 읽지 못했습니다. 직접 등록 관리에서 링크를 확인해 주세요.</p>}
       {card && events.length > 1 && (
         <div className="esports-controls">
           <button type="button" aria-label="이전 경기" onClick={() => setSelectedMatch(events[(events.indexOf(card) + events.length - 1) % events.length].slug)}>←</button>
@@ -643,7 +655,7 @@ function EsportsBoard({ member, featured, matches, now, schedule, refresh }: {
       {card && <EventCard key={card.slug} card={card} matches={matches} now={now} fallback={fallback} />}
       {custom && !card && <div className="game esports-event-card">
         <h3>{custom.name}</h3>
-        {custom.starts_at && <p>등록한 경기 시작 {dateTime.format(new Date(custom.starts_at))} (KST)</p>}
+        {!custom.schedule_url && custom.starts_at && <p>등록한 경기 시작 {dateTime.format(new Date(custom.starts_at))} (KST)</p>}
         {customSource && (custom.starts_at ? <SourceLink source={customSource} /> :
           <Broadcast key={selectedGame} title={custom.name + ' 중계'} sources={[customSource]} />)}
       </div>}

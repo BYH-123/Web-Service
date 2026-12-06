@@ -1,3 +1,4 @@
+import { scheduleUrl, withSchedules } from './linked-schedule.js';
 import { betterAuth } from 'better-auth';
 import { fromNodeHeaders, toNodeHandler } from 'better-auth/node';
 import express from 'express';
@@ -10,7 +11,7 @@ const esportsPreferences = '/api/me/esports';
 const esportsGames = ['CS2', '리그 오브 레전드', '발로란트', '배틀그라운드'];
 const selectableEsportsGames = [...esportsGames, '오버워치', '이터널 리턴', '도타 2', '로켓 리그'];
 const interestLimit = 3;
-const customGameLimit = 10;
+const customGameLimit = 3;
 const broadcastUrl = /^https:\/\/www\.youtube\.com\/watch\?v=[\w-]{11}$/i;
 const youtubeChannelPath = /^\/(?:@(?:[\w.-]|%[\da-f]{2})+|(?:channel|c|user)\/[\w.-]+)(?:\/(?:live|streams))?$/i;
 
@@ -40,7 +41,9 @@ function parseCustomGame(body) {
   const startsAt = body.starts_at;
   if (startsAt !== undefined && (typeof startsAt !== 'string' || !Number.isFinite(Date.parse(startsAt)) ||
       new Date(startsAt).toISOString() !== startsAt)) return null;
-  return { name: name.trim(), url: watchUrl, starts_at: startsAt ?? null };
+  const link = body.schedule_url ? scheduleUrl(body.schedule_url) : null;
+  if (body.schedule_url && !link) return null;
+  return { name: name.trim(), schedule_url: link, url: watchUrl, starts_at: startsAt ?? null };
 }
 
 function parseEsportsPreferences(body) {
@@ -173,7 +176,7 @@ export function mountAuth(app) {
   });
   app.get(esportsPreferences, async (_req, res) => {
     const result = await pool.query('select settings from game_auth.esports_preferences where user_id=$1', [res.locals.member]);
-    res.json(visiblePreferences(result.rows[0]?.settings));
+    res.json(await withSchedules(visiblePreferences(result.rows[0]?.settings)));
   });
   app.put(esportsPreferences, express.json({ limit: '8kb' }), async (req, res) => {
     const settings = parseEsportsPreferences(req.body);
@@ -212,7 +215,7 @@ export function mountAuth(app) {
     const deleting = req.method === 'DELETE';
     const game = deleting ? null : parseCustomGame(req.body);
     if (!deleting && !game) return res.sendStatus(400);
-    if (!oldKey && !game.starts_at) game.starts_at = new Date().toISOString();
+    if (!oldKey && !game.schedule_url && !game.starts_at) game.starts_at = new Date().toISOString();
     const key = game ? gameKey(game.name) : oldKey;
     if (game && selectableEsportsGames.some(name => gameKey(name) === key)) {
       return res.status(409).json({ code: 'duplicate' });
@@ -220,6 +223,7 @@ export function mountAuth(app) {
 
     const member = res.locals.member;
     const client = await pool.connect();
+    let savedSettings;
     try {
       await client.query('BEGIN');
       await client.query(`insert into game_auth.esports_preferences (user_id, settings)
@@ -255,19 +259,20 @@ export function mountAuth(app) {
       const updated = { ...settings, customGames: Object.fromEntries(customGames), slots, selectedGames };
       await client.query('update game_auth.esports_preferences set settings=$2 where user_id=$1', [member, JSON.stringify(updated)]);
       await client.query('COMMIT');
-      const result = visiblePreferences(updated);
-      res.json(!oldKey && req.body.selectIfRoom !== true ? result.customGames : result);
+      savedSettings = visiblePreferences(updated);
     } catch (error) {
       await client.query('ROLLBACK');
       throw error;
     } finally {
       client.release();
     }
+    const result = await withSchedules(savedSettings);
+    res.json(!oldKey && req.body.selectIfRoom !== true ? result.customGames : result);
   }
 
   const gamePath = esportsPreferences + '/games';
-  app.post(gamePath, express.json({ limit: '2kb' }), manageGame);
-  app.put(gamePath + '/:key', express.json({ limit: '2kb' }), manageGame);
+  app.post(gamePath, express.json({ limit: '8kb' }), manageGame);
+  app.put(gamePath + '/:key', express.json({ limit: '8kb' }), manageGame);
   app.delete(gamePath + '/:key', manageGame);
   app.all('/api/auth/*splat', toNodeHandler(async (request) => {
     const response = await auth.handler(request);
