@@ -135,12 +135,9 @@ function SourceLink({ source, directory = false }: { source: BroadcastSource; di
 
 function Broadcast({ title, sources, eventUrl }: { title: string; sources: BroadcastSource[]; eventUrl?: string | null }) {
   const [failed, setFailed] = useState<string[]>([]);
-  const [retry, setRetry] = useState(0);
   const frame = useRef<HTMLIFrameElement>(null);
   const playerId = useId();
-  const playable = sources.filter(item => item.embed && !failed.includes(item.url));
-  const [preferred, setPreferred] = useState('');
-  const current = playable.find(item => item.url === preferred) ?? playable[0] ?? [...sources].reverse().find(item => item.embed);
+  const current = sources.find(item => item.embed && !failed.includes(item.url));
   const source = current?.url;
   const embed = current?.embed;
   useEffect(() => {
@@ -218,14 +215,11 @@ function Broadcast({ title, sources, eventUrl }: { title: string; sources: Broad
     const timer = setInterval(() => { if (!ready) send({ event: 'listening' }); },500);
 
     return () => { clearInterval(timer); window.removeEventListener('message',receive); };
-  },[source,embed,playerId,retry]);
+  },[source,embed,playerId]);
   return <>
-    {embed && <iframe ref={frame} id={playerId} key={embed + retry} className="esports-player" src={embed} title={title} allow="autoplay; fullscreen" allowFullScreen />}
-    {current && !playable.length && <button onClick={() => { setFailed([]); setRetry(value => value + 1); }}>중계 다시 재생</button>}
-    {sources.filter(item => item.embed).map(item => <button key={item.url} type="button" aria-pressed={item.url === source}
-      onClick={() => { setPreferred(item.url); setFailed(previous => previous.filter(url => url !== item.url)); }}>{item.platform}</button>)}
-    {!embed && <p>{sources.length ? '아래 링크에서 중계를 시청할 수 있어요.' : '경기 데이터에 중계 주소가 아직 제공되지 않았어요.'}</p>}
-    {sources.map(item => <SourceLink key={item.url} source={item} />)}
+    {embed && <iframe ref={frame} id={playerId} key={embed} className="esports-player" src={embed} title={title} allow="autoplay; fullscreen" allowFullScreen />}
+    {!embed && sources[0] && <SourceLink source={sources[0]} />}
+    {!sources.length && <p>경기 데이터에 중계 주소가 아직 제공되지 않았어요.</p>}
     {!sources.length && eventUrl && <a href={eventUrl} target="_blank" rel="noopener noreferrer">공식 일정 보기 ↗</a>}
   </>;
 }
@@ -295,7 +289,7 @@ function EventCard({ card, matches, now, fallback }: {
       {!sources.length && fallback && <SourceLink source={fallback} directory />}
       {mayPlay && (sources.length > 0 || !fallback)
         ? <Broadcast key={event.slug} title={event.title + ' 중계'} sources={sources} eventUrl={eventUrl} />
-        : sources.length ? sources.map(source => <SourceLink key={source.url} source={source} />)
+        : sources.length ? <SourceLink source={sources[0]} />
         : eventUrl && <a href={eventUrl} target="_blank" rel="noopener noreferrer">공식 일정 보기 ↗</a>}
     </div>
   );
