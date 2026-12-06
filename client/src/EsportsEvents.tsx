@@ -638,14 +638,14 @@ export function AdminTournamentCatalog() {
     const twitch = broadcastSource(twitchInput);
     if (twitchInput && (!twitch || twitch.platform === source?.platform)) { setAddError('추가 주소에는 다른 플랫폼의 공식 방송 주소를 입력해 주세요.'); return; }
     const sources = [source,twitch];
-    await change(editing ? 'PUT' : 'POST', editing, {name, tournament:String(fields.get('tournament') ?? '').trim(), url:sources.find(item => item?.platform === 'YouTube')?.url, twitch_url:sources.find(item => item?.platform === 'Twitch')?.url,
+    await change('PUT', editing, {name, tournament:String(fields.get('tournament') ?? '').trim(), url:sources.find(item => item?.platform === 'YouTube')?.url, twitch_url:sources.find(item => item?.platform === 'Twitch')?.url,
       schedule_url:scheduleUrl, starts_at:startsAt?.toISOString()});
   }
-  async function change(method: string, key: string, body?: object) {
+  async function change(method: 'PUT' | 'DELETE', key: string, body?: object) {
     setSaving(true);
     setAddError('');
     try {
-      const response = await fetch(endpoint + (key ? '/' + encodeURIComponent(key) : ''), {
+      const response = await fetch(endpoint + '/' + encodeURIComponent(key), {
         method, headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)
       });
       if (response.status === 422) throw Error((await response.json()).message);
@@ -655,15 +655,14 @@ export function AdminTournamentCatalog() {
     } catch (error) { setAddError(error instanceof Error ? error.message : '다시 시도해 주세요.'); }
     finally { setSaving(false); }
   }
-  return <section className="esports-settings"><h3>게임 대회 등록</h3>
-    <p>등록한 종목은 모든 회원의 ‘볼 종목 선택’에 표시됩니다.</p>
+  if (!Object.keys(customGames).length && !addError) return null;
+  return <section className="esports-settings"><h3>등록된 대회 관리</h3>
     <ul>{Object.entries(customGames).map(([key, game]) => <li key={key}>{game.name}{' '}
       <button disabled={saving} onClick={() => {setEditing(key);setAddError('');}}>수정</button>
       <button disabled={saving} onClick={() => {if (window.confirm(game.name + ' 대회를 목록에서 삭제할까요?')) void change('DELETE', key);}}>삭제</button>
     </li>)}</ul>
-    <button disabled={saving} onClick={() => {setEditing('');setAddError('');}}>게임 대회 추가</button>
-          {editing !== null && <form key={editing} className="esports-settings" aria-label={editing ? '등록 게임 수정' : '등록 게임 추가'} onSubmit={saveGame}>
-            <label>게임 이름 <input name="gameName" defaultValue={editedGame?.name} readOnly={!!editing} required maxLength={80} disabled={saving} /></label>
+          {editing !== null && <form key={editing} className="esports-settings" aria-label="등록 게임 수정" onSubmit={saveGame}>
+            <label>게임 이름 <input name="gameName" defaultValue={editedGame?.name} readOnly required maxLength={80} disabled={saving} /></label>
             <div className="schedule-link-field">
               <label htmlFor="esports-schedule-url">공식 경기 일정 주소</label>
               <details>
@@ -690,7 +689,7 @@ export function AdminTournamentCatalog() {
                 defaultValue={editedGame?.url ? editedGame.twitch_url ?? '' : ''} /></label>
             </details>
             <div className="deal-controls">
-              <button type="submit" disabled={saving}>{editing ? '변경 저장' : '추가'}</button>
+              <button type="submit" disabled={saving}>변경 저장</button>
               <button type="button" disabled={saving} onClick={() => { setEditing(null); setAddError(''); }}>취소</button>
             </div>
           </form>}
