@@ -4,29 +4,18 @@ import { fromNodeHeaders, toNodeHandler } from 'better-auth/node';
 import express from 'express';
 import { configureRecovery } from './recovery.js';
 import pg from 'pg';
-import { mountAdmin } from './admin-content.js';
+import { mountAdmin, requireAdmin } from './admin-content.js';
 
 const sessionSeconds = 60 * 60;
 const esportsPreferences = '/api/me/esports';
 const esportsGames = ['CS2', '리그 오브 레전드', '발로란트', '배틀그라운드'];
 const selectableEsportsGames = [...esportsGames, '오버워치', '이터널 리턴', '도타 2', '로켓 리그'];
 const interestLimit = 3;
-const customGameLimit = 3;
+
 const broadcastUrl = /^https:\/\/www\.youtube\.com\/watch\?v=[\w-]{11}$/i;
 const youtubeChannelPath = /^\/(?:@(?:[\w.-]|%[\da-f]{2})+|(?:channel|c|user)\/[\w.-]+)(?:\/(?:live|streams))?$/i;
 
 const gameKey = name => name.trim().normalize('NFKC').toLowerCase();
-const slotKey = slot => slot?.url ? gameKey(slot.title) : null;
-
-function visiblePreferences(settings = {}) {
-  const allowed = url => !/(^|\.)chzzk\.naver\.com\.?$/i.test(URL.parse(url)?.hostname ?? '');
-  const customGames = Object.fromEntries(Object.entries(settings.customGames ?? {}).filter(([, game]) => allowed(game.url)));
-  const slots = (settings.slots ?? [null, null, null]).map(slot => slot?.url && !allowed(slot.url) ? null : slot);
-  const keys = new Set([...Object.keys(customGames), ...slots.filter(slot => slot?.url).map(slotKey)]);
-  const selectedGames = (settings.selectedGames ?? settings.games ?? []).filter(key => !key.startsWith('custom:') || keys.has(key.slice(7))).slice(0, interestLimit);
-  return { ...settings, customGames, slots, selectedGames };
-}
-
 function parseCustomGame(body) {
   const { name, url } = body ?? {};
   if (typeof name !== 'string' || !name.trim() || name.length > 80) return null;
@@ -46,28 +35,6 @@ function parseCustomGame(body) {
   const link = body.schedule_url ? scheduleUrl(body.schedule_url) : null;
   if (body.schedule_url && !link) return null;
   return { name: name.trim(), schedule_url: link, twitch_url: twitch, url: watchUrl, starts_at: startsAt ?? null };
-}
-
-function parseEsportsPreferences(body) {
-  const { games, slots } = body ?? {};
-  if (!Array.isArray(games) || games.length > esportsGames.length ||
-      !games.every(game => esportsGames.includes(game)) || !Array.isArray(slots) || slots.length !== 3) return null;
-  const normalized = [];
-  const used = new Set();
-  for (const slot of slots) {
-    if (slot === null) {
-      normalized.push(null);
-      continue;
-    }
-    const { match, title, url } = slot ?? {};
-    const key = typeof match === 'string' && /^pandascore-[1-9]\d{0,15}$/.test(match) ? match
-      : typeof url === 'string' && url.length <= 500 && broadcastUrl.test(url) &&
-        typeof title === 'string' && title.trim() && title.length <= 120 ? url : null;
-    if (!key || used.has(key)) return null;
-    used.add(key);
-    normalized.push(key === match ? { match } : { title: title.trim(), url });
-  }
-  return { games: [...new Set(games)], slots: normalized };
 }
 
 export function mountAuth(app) {
@@ -143,10 +110,14 @@ export function mountAuth(app) {
     if (!rows.length) return res.sendStatus(404);
     res.json(rows[0]);
   });
-  const applyEdits = mountAdmin(app, pool, requireMember, req => auth.api.getSession({ headers: fromNodeHeaders(req.headers) }));
+  const catalogSection = 'esports_catalog';
+  async function catalog() {
+    const { rows } = await pool.query('select item_id,patch from game_auth.content_edits where section=$1 order by item_id', [catalogSection]);
+    return Object.fromEntries(rows.map(row => [row.item_id, row.patch]));
+  }
+  const applyEdits = mountAdmin(app, pool, requireMember, req => auth.api.getSession({ headers: fromNodeHeaders(req.headers) }), {catalog, catalogSection, parseCustomGame, gameKey, selectableEsportsGames});
   const settingsRouter = express.Router();
-  app.use('/api/admin/members/:id/settings', async (req, res, next) => {
-    // mountAdmin checks the admin session before requests reach this route.
+  app.use('/api/admin/members/:id/settings', requireMember, requireAdmin, async (req, res, next) => {
     const target = req.params.id;
     const result = await pool.query('select 1 from game_auth."user" where id=$1', [target]);
     if (!result.rowCount) return res.sendStatus(404);
@@ -187,32 +158,22 @@ export function mountAuth(app) {
     if (!result.rowCount) return res.sendStatus(409);
     res.json(result.rows[0].card);
   });
-  settingsRouter.get('/esports', async (_req, res) => {
+  app.get('/api/me/esports', async (_req, res) => {
     const result = await pool.query('select settings from game_auth.esports_preferences where user_id=$1', [res.locals.settingsOwner]);
-    res.json(await withSchedules(visiblePreferences(result.rows[0]?.settings)));
+    const settings = result.rows[0]?.settings ?? {};
+    const customGames = await catalog();
+    const selectedGames = (settings.selectedGames ?? settings.games ?? []).filter(id =>
+      selectableEsportsGames.includes(id) || id.startsWith('catalog:') && Object.hasOwn(customGames,id.slice(8))).slice(0,interestLimit);
+    res.json(await withSchedules({ customGames, selectedGames }));
   });
-  settingsRouter.put('/esports', express.json({ limit: '8kb' }), async (req, res) => {
-    const settings = parseEsportsPreferences(req.body);
-    if (!settings) return res.sendStatus(400);
-    await pool.query(`insert into game_auth.esports_preferences as p (user_id, settings)
-      values ($1, $2::jsonb) on conflict (user_id) do update set settings = p.settings || excluded.settings`,
-    [res.locals.settingsOwner, JSON.stringify(settings)]);
-    res.json(settings);
-  });
-  settingsRouter.put('/esports/selection', express.json({ limit: '8kb' }), async (req, res) => {
+  app.put('/api/me/esports/selection', express.json({ limit: '8kb' }), async (req, res) => {
     const { selectedGames } = req.body ?? {};
     if (!Array.isArray(selectedGames) || selectedGames.length > interestLimit ||
         selectedGames.some(game => typeof game !== 'string') || new Set(selectedGames).size !== selectedGames.length) {
       return res.sendStatus(400);
     }
     const member = res.locals.settingsOwner;
-    const result = await pool.query('select settings from game_auth.esports_preferences where user_id=$1', [member]);
-    const settings = visiblePreferences(result.rows[0]?.settings);
-    const available = new Set(selectableEsportsGames);
-    for (const key of Object.keys(settings?.customGames ?? {})) available.add('custom:' + key);
-    for (const slot of settings?.slots ?? []) {
-      if (slot?.url) available.add('custom:' + slot.title.trim().normalize('NFKC').toLowerCase());
-    }
+    const available = new Set([...selectableEsportsGames, ...Object.keys(await catalog()).map(key => 'catalog:' + key)]);
     if (!selectedGames.every(game => available.has(game))) return res.sendStatus(400);
     await pool.query(`insert into game_auth.esports_preferences as p (user_id, settings)
       values ($1, jsonb_build_object('selectedGames', $2::jsonb))
@@ -220,73 +181,6 @@ export function mountAuth(app) {
     [member, JSON.stringify(selectedGames)]);
     res.json({ selectedGames });
   });
-  async function manageGame(req, res) {
-    const encodedKey = req.params.key;
-    if (encodedKey !== undefined && !encodedKey.startsWith("custom:")) return res.sendStatus(404);
-    const oldKey = encodedKey?.slice(7);
-    if (oldKey === "") return res.sendStatus(404);
-    const deleting = req.method === 'DELETE';
-    const game = deleting ? null : parseCustomGame(req.body);
-    if (!deleting && !game) return res.sendStatus(400);
-    if (!oldKey && !game.schedule_url && !game.starts_at) game.starts_at = new Date().toISOString();
-    const key = game ? gameKey(game.name) : oldKey;
-    if (game && selectableEsportsGames.some(name => gameKey(name) === key)) {
-      return res.status(409).json({ code: 'duplicate' });
-    }
-
-    const member = res.locals.settingsOwner;
-    const client = await pool.connect();
-    let savedSettings;
-    try {
-      await client.query('BEGIN');
-      await client.query(`insert into game_auth.esports_preferences (user_id, settings)
-        values ($1, '{}') on conflict (user_id) do nothing`, [member]);
-      const { rows: [{ settings }] } = await client.query(
-        'select settings from game_auth.esports_preferences where user_id=$1 for update', [member]);
-      const visible = visiblePreferences(settings);
-      const registered = new Set([...Object.keys(visible.customGames), ...visible.slots.map(slotKey).filter(Boolean)]);
-      if (oldKey && !registered.has(oldKey)) {
-        await client.query('ROLLBACK');
-        return res.sendStatus(404);
-      }
-      if (!deleting && key !== oldKey && registered.has(key)) {
-        await client.query('ROLLBACK');
-        return res.status(409).json({ code: 'duplicate' });
-      }
-      if (!oldKey && registered.size >= customGameLimit) {
-        await client.query('ROLLBACK');
-        return res.status(409).json({ code: 'registration_limit' });
-      }
-
-      const customGames = new Map(Object.entries(settings.customGames ?? {}));
-      if (oldKey) customGames.delete(oldKey);
-      if (game) customGames.set(key, game);
-      const slots = oldKey ? (settings.slots ?? visible.slots).map(slot => slotKey(slot) === oldKey ? null : slot) : visible.slots;
-      let selectedGames = visible.selectedGames;
-      if (oldKey) {
-        selectedGames = deleting ? selectedGames.filter(id => id !== 'custom:' + oldKey)
-          : selectedGames.map(id => id === 'custom:' + oldKey ? 'custom:' + key : id);
-      } else if (req.body.selectIfRoom === true && selectedGames.length < interestLimit) {
-        selectedGames = [...selectedGames, 'custom:' + key];
-      }
-      const updated = { ...settings, customGames: Object.fromEntries(customGames), slots, selectedGames };
-      await client.query('update game_auth.esports_preferences set settings=$2 where user_id=$1', [member, JSON.stringify(updated)]);
-      await client.query('COMMIT');
-      savedSettings = visiblePreferences(updated);
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
-    const result = await withSchedules(savedSettings);
-    res.json(!oldKey && req.body.selectIfRoom !== true ? result.customGames : result);
-  }
-
-  const gamePath = '/esports/games';
-  settingsRouter.post(gamePath, express.json({ limit: '8kb' }), manageGame);
-  settingsRouter.put(gamePath + '/:key', express.json({ limit: '8kb' }), manageGame);
-  settingsRouter.delete(gamePath + '/:key', manageGame);
   app.all('/api/auth/*splat', toNodeHandler(async (request) => {
     const response = await auth.handler(request);
     const cookies = response.headers.getSetCookie();

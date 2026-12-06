@@ -37,11 +37,38 @@ function valid(type, v) {
     default: return false;
   }
 }
-export function mountAdmin(app, pool, requireMember, getSession) {
-  const adminId = process.env.GAME_ADMIN_USER_ID?.trim();
+function adminAccountId() {
+  return process.env.GAME_ADMIN_USER_ID?.trim();
+}
+export function requireAdmin(_req,res,next) {
+  const id = adminAccountId();
+  return id && res.locals.member === id ? next() : res.sendStatus(403);
+}
+
+export function mountAdmin(app, pool, requireMember, getSession, {catalog, catalogSection, parseCustomGame, gameKey, selectableEsportsGames}) {
+  const adminId = adminAccountId();
   const isAdmin = res => !!adminId && res.locals.member === adminId;
   app.get('/api/me/admin', requireMember, (_req,res) => res.json({ admin:isAdmin(res) }));
-  app.use('/api/admin', requireMember, (_req,res,next) => isAdmin(res) ? next() : res.sendStatus(403));
+  const catalogPath = '/api/admin/esports-catalog';
+  app.get(catalogPath, requireMember, requireAdmin, async (_req,res) => res.json(await catalog()));
+  async function writeTournament(req,res) {
+    const game = parseCustomGame(req.body);
+    if (!game || (!game.schedule_url && !game.starts_at)) return res.sendStatus(400);
+    const key = gameKey(game.name);
+    if (selectableEsportsGames.some(name => gameKey(name) === key)) return res.sendStatus(409);
+    if (req.method === 'PUT' && req.params.key !== key) return res.sendStatus(400);
+    const result = req.method === 'POST'
+      ? await pool.query('insert into game_auth.content_edits(section,item_id,patch) values($1,$2,$3) on conflict do nothing', [catalogSection,key,game])
+      : await pool.query('update game_auth.content_edits set patch=$3 where section=$1 and item_id=$2', [catalogSection,key,game]);
+    res.sendStatus(result.rowCount ? 204 : req.method === 'POST' ? 409 : 404);
+  }
+  app.post(catalogPath, requireMember, requireAdmin, express.json({limit:'8kb'}), writeTournament);
+  app.put(catalogPath+'/:key', requireMember, requireAdmin, express.json({limit:'8kb'}), writeTournament);
+  app.delete(catalogPath+'/:key', requireMember, requireAdmin, async (req,res) => {
+    await pool.query('delete from game_auth.content_edits where section=$1 and item_id=$2', [catalogSection,req.params.key]);
+    res.sendStatus(204);
+  });
+  app.use('/api/admin', requireMember, requireAdmin);
   const guestGames = ['CS2','리그 오브 레전드','발로란트','배틀그라운드','오버워치','이터널 리턴','도타 2','로켓 리그'];
   app.get('/api/esports-guest', async (_req,res) => {
     const result = await pool.query("select patch from game_auth.content_edits where section='guest_esports' and item_id='selection'");
